@@ -819,16 +819,40 @@ public class UltimateVolcanicMinePlugin extends Plugin
 		{
 			return instruction;
 		}
+		if (exitWest != null)
+		{
+			// Chosen once per walk out: no switching staircase as you go.
+			return exitWest ? instruction.byWestStairs() : instruction;
+		}
 		int dx = player.getWorldLocation().getX() - origin.getX();
 		int dy = player.getWorldLocation().getY() - origin.getY();
 		String from = instruction.from != null ? instruction.from : "start";
-		double east = CoachPaths.ticks(coachPaths.route(from, "E stair", dx, dy));
-		double west = CoachPaths.ticks(coachPaths.route(from, "W stair", dx, dy));
-		return west < east ? instruction.byWestStairs() : instruction;
+		int[][] toEast = coachPaths.route(from, "E stair", dx, dy);
+		int[][] toWest = coachPaths.route(from, "W stair", dx, dy);
+		boolean routesFromHere = toEast != null && toWest != null && toEast.length > 0 && toWest.length > 0
+			&& Math.max(Math.abs(toEast[0][0] - dx), Math.abs(toEast[0][1] - dy)) <= 3
+			&& Math.max(Math.abs(toWest[0][0] - dx), Math.abs(toWest[0][1] - dy)) <= 3;
+		if (routesFromHere)
+		{
+			exitWest = CoachPaths.ticks(toWest) < CoachPaths.ticks(toEast);
+		}
+		else
+		{
+			// Not where the routes start: the nearer staircase (West at 0,0, East at 11,0).
+			exitWest = Math.max(Math.abs(dx), Math.abs(dy)) < Math.max(Math.abs(dx - 11), Math.abs(dy));
+		}
+		return exitWest ? instruction.byWestStairs() : instruction;
 	}
+
+	// The staircase picked for this walk out (null until "leave" is shown; reset when it isn't).
+	private Boolean exitWest;
 
 	private void showCoach(StrategyCoach.Instruction instruction)
 	{
+		if (instruction == null || instruction.action != CoachAction.LEAVE)
+		{
+			exitWest = null;
+		}
 		instruction = nearestExit(instruction);
 		coachOverlay.setInstruction(instruction);
 		coachHighlightOverlay.setInstruction(instruction, boulderHealthOverlay.getCurrentBoulderNumber());

@@ -1365,6 +1365,17 @@ final class StrategyCoach
 		if (b >= 1 && b <= 5 && o.atBoulder && !arrived[b] && b == bouldersBroken + 1)
 		{
 			arrived[b] = true;
+			if (b >= 2 && b <= 3)
+			{
+				// Mining the next boulder with an earlier route's steps undone: they're stale (the
+				// route was for the walk you didn't take) - decide afresh from here.
+				int before = tasks.size();
+				tasks.removeIf(t -> t.queuedAtBoulders >= 0 && t.queuedAtBoulders < bouldersBroken);
+				if (tasks.size() != before)
+				{
+					note(o, "Skipped steps dropped: deciding again from B" + b);
+				}
+			}
 			if (b == 1)
 			{
 				decideHalfOne(o, HalfOnePlanner.Checkpoint.MINING_B1, o.boulderSecondsRemaining, false);
@@ -1389,6 +1400,12 @@ final class StrategyCoach
 		else if (b == 2 && bouldersBroken == 1 && arrived[2] && !detourDone[2] && o.now < RESET_TIME)
 		{
 			decideHalfOne(o, HalfOnePlanner.Checkpoint.MINING_B2, o.boulderSecondsRemaining, true);
+		}
+		else if (b == 3 && bouldersBroken == 2 && arrived[3] && o.now < RESET_TIME)
+		{
+			// Coach-only safety net: the simulator decides once, on reaching B3; here the same check
+			// (teleport if the mine blows up before 5:00) runs at every update while mining B3.
+			decideHalfOne(o, HalfOnePlanner.Checkpoint.AT_B3, -1, false);
 		}
 		else if (b == 4 && bouldersBroken == 3 && o.now >= RESET_TIME)
 		{
