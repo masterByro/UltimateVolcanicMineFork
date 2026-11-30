@@ -156,6 +156,7 @@ public class DuoEngineReplayTest
 		world.chambers = s.get("chambers").getAsInt();
 		world.stability = s.get("stability").getAsInt();
 		DuoEngine e = new DuoEngine(world);
+		e.capsToWestBeforeChecks = false; // the simulator's own rule
 		e.t = s.get("t").getAsDouble();
 		e.boulder = s.get("boulder").getAsInt();
 		e.boulderAt = s.get("boulder_at").getAsDouble();

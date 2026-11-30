@@ -24,6 +24,7 @@ public class DuoCoachGameTest
 	{
 		boolean died;
 		boolean teleported;
+		int skippedFixes;
 		int boulders;
 		final int[] caps = new int[2];
 		final int[] checks = new int[2];
@@ -53,6 +54,12 @@ public class DuoCoachGameTest
 	}
 
 	static Outcome play(long seed)
+	{
+		return play(seed, false);
+	}
+
+	/** westSkipsFixes: West never goes to fix a chamber (keeps mining), as a player may. */
+	static Outcome play(long seed, boolean westSkipsFixes)
 	{
 		Random random = new Random(seed);
 		int a = 30 + random.nextInt(41), b = 30 + random.nextInt(41), c = 30 + random.nextInt(41);
@@ -159,6 +166,12 @@ public class DuoCoachGameTest
 				if (s.walk > 0)
 				{
 					s.walk--;
+					continue;
+				}
+				if (westSkipsFixes && s == west && i.action == CoachAction.FIX_CHAMBER)
+				{
+					out.skippedFixes++;
+					miners += boulder <= 5 && rem <= boulderReadyAt ? 1 : 0;
 					continue;
 				}
 				switch (i.action)
@@ -278,6 +291,7 @@ public class DuoCoachGameTest
 			case "E stair": return "E";
 			case "W stair": return "W";
 			case "B3w": return "B3";
+			case "B2w": return "B2";
 			default:
 				if (place.endsWith(" chamber"))
 				{
@@ -293,6 +307,29 @@ public class DuoCoachGameTest
 				}
 				return place;
 		}
+	}
+
+	/** A fix you don't go to is dropped after a while (the coach doesn't wait on it for good). */
+	@Test
+	public void aSkippedFixIsDropped()
+	{
+		int skipped = 0;
+		List<String> stuck = new ArrayList<>();
+		for (long seed = 1; seed <= 20; seed++)
+		{
+			Outcome o = play(seed, true);
+			skipped += o.skippedFixes > 0 ? 1 : 0;
+			for (String p : o.problems)
+			{
+				if (p.contains("stuck"))
+				{
+					stuck.add("seed " + seed + ": " + p);
+				}
+			}
+		}
+		System.out.println("Games with a skipped fix: " + skipped + ", stuck: " + stuck);
+		assertTrue("some games have a fix to skip", skipped > 0);
+		assertTrue("stuck: " + stuck, stuck.isEmpty());
 	}
 
 	@Test

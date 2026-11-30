@@ -618,22 +618,35 @@ public class UltimateVolcanicMinePlugin extends Plugin
 		return c;
 	}
 
-	/** At the start of a game: the duo coach for your role in a two-player game (if set), else solo. */
+	// With a duo role set, how long into a game the coach waits for the player count to show 2 (it
+	// can read 0 or 1 for a moment as the players load in) before settling on solo.
+	private static final int COACH_PICK_TICKS = 50;
+
+	/**
+	 * At the start of a game: the duo coach for your role in a two-player game (if set), else solo.
+	 * A duo role coaches solo until the second player shows, for the first 30 seconds.
+	 */
 	private void pickCoach()
 	{
 		if (coachPicked)
 		{
 			return;
 		}
-		coachPicked = true;
 		int players = Math.max(1, client.getVarbitValue(VARBIT_PLAYER_COUNT));
-		UltimateVolcanicMineConfig.CoachTeam team = config.coachTeam().isDuo() && players == 2
-			? config.coachTeam() : UltimateVolcanicMineConfig.CoachTeam.SOLO;
+		boolean duoSet = config.coachTeam().isDuo();
+		UltimateVolcanicMineConfig.CoachTeam team = duoSet && players == 2 ? config.coachTeam() : UltimateVolcanicMineConfig.CoachTeam.SOLO;
 		if (!coach.kind().equals(team.isDuo() ? (team == UltimateVolcanicMineConfig.CoachTeam.DUO_WEST ? "duo-west" : "duo-east") : "solo"))
 		{
 			coach = newCoach(team);
+			traceEvent("coach", "coach", coach.kind(), "players", players);
 		}
-		if (config.coachTeam().isDuo() && players != 2 && config.showGuide() && config.coachChat())
+		boolean stillWaiting = duoSet && !team.isDuo() && VM_TOTAL_GAME_TICKS - estimatedTimeRemaining < COACH_PICK_TICKS;
+		if (stillWaiting)
+		{
+			return;
+		}
+		coachPicked = true;
+		if (duoSet && players != 2 && config.showGuide() && config.coachChat())
 		{
 			client.addChatMessage(ChatMessageType.GAMEMESSAGE, "UVM", "Coaching solo: the duo strategy is for two players (" + players + " here)", null);
 		}

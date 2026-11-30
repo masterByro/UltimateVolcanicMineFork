@@ -83,6 +83,12 @@ final class DuoEngine
 		/** p takes a rock from the pile: true once done. */
 		boolean takeRock(Player p, int pile);
 
+		/** The vent's value shows (someone has checked it): a check done early. */
+		default boolean known(int vent)
+		{
+			return false;
+		}
+
 		/** The game: an action may be done before the model expects it (walked faster). */
 		default boolean early()
 		{
@@ -245,6 +251,11 @@ final class DuoEngine
 	int boulder;
 	double boulderAt;
 	final Set<String> checked = new HashSet<>();
+	/**
+	 * The East player (who checks C and B around 5:00) leaves the B4 cap pair to West while those
+	 * checks are still to do. Off to match the simulator, which gives the pair to whoever has fewer caps.
+	 */
+	boolean capsToWestBeforeChecks = true;
 	final double[] rockReady = new double[3];
 	final Map<String, Integer> capOwner = new HashMap<>();
 	double chamberFreeAt;
@@ -881,7 +892,7 @@ final class DuoEngine
 					// In the game it may be done before the model expects (walked faster) - but a check
 					// meant for after the reset waits for it (the vent shows the old value until then).
 					boolean sameHalf = (st.t >= RESET_TIME) == (t >= RESET_TIME);
-					if (st.t > t + 1e-9 && !(world.early() && sameHalf && (done || st.what.equals("check") && world.check(p, vi(st.s)))))
+					if (st.t > t + 1e-9 && !(world.early() && sameHalf && (done || st.what.equals("check") && world.known(vi(st.s)))))
 					{
 						wait(p, st, st.t);
 						return;
@@ -1661,14 +1672,15 @@ final class DuoEngine
 		{
 			return;
 		}
+		boolean waiting = t < boulderAt;
 		for (Player p : players)
 		{
-			if (p.trip != null)
+			// (While B4 rolls in, East's C/B check run doesn't stop West capping.)
+			if (p.trip != null && !(capsToWestBeforeChecks && waiting && !p.trip.cap && p == cPrePlayer()))
 			{
 				return;
 			}
 		}
-		boolean waiting = t < boulderAt;
 		List<Player> cands = new ArrayList<>();
 		for (Player p : players)
 		{
@@ -1700,6 +1712,10 @@ final class DuoEngine
 			if (p == cPrePlayer() && d != null && t + 14 * TICK > d)
 			{
 				continue; // its C/B check run leaves before the pair would be done
+			}
+			if (capsToWestBeforeChecks && p == cPrePlayer() && other.active() && cbChecksAhead())
+			{
+				continue; // East goes on to check C and B: West caps
 			}
 			cands.add(p);
 		}
@@ -1736,6 +1752,12 @@ final class DuoEngine
 	// ------------------------------------------------------------ the C/B check run
 
 	/** Who does the C/B check run: the east player. */
+	/** The C and B checks around 5:00 are still to do: the run before it, or C or B unchecked since. */
+	private boolean cbChecksAhead()
+	{
+		return t < RESET_TIME ? cPrecheckDepart() != null : !checked.contains("C") || !checked.contains("B");
+	}
+
 	Player cPrePlayer()
 	{
 		for (Player p : players)

@@ -96,6 +96,12 @@ public class CoachPathOverlay extends Overlay
 			}
 			nextRoute = paths.route(shown.place, shown.nextPlace, dx, dy);
 		}
+		// Mining the boulder: you're there (maybe from another side than the route ends) - no route.
+		if (shown.action == CoachAction.MINE_BOULDER && client.getLocalPlayer() != null
+			&& VolcanicMineMiningAnimation.VOLCANIC_MINE_ANIMATIONS.contains(client.getLocalPlayer().getAnimation()))
+		{
+			return null;
+		}
 		// The next step's route under the current one; of the current one, only what's still ahead.
 		drawRoute(graphics, origin, nextRoute, NEXT, 15, 28, 110, 0);
 		drawRoute(graphics, origin, currentRoute, CURRENT, 20, 38, 170, aheadOf(currentRoute, origin));

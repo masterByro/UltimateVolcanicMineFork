@@ -18,6 +18,8 @@ final class DuoCoach implements Coach
 	private static final int U = VentRules.UNKNOWN;
 	/** How long the partner's check or flip may be late before it's taken as skipped. */
 	static final double PARTNER_PATIENCE = 20.0;
+	// Your own fix not made this long after it was due: you didn't go, and the coach plans afresh.
+	static final double OWN_FIX_PATIENCE = 30.0;
 	private static final String[] VENT = {"A", "B", "C"};
 
 	private final boolean west;
@@ -110,6 +112,8 @@ final class DuoCoach implements Coach
 			engine = null;
 			world = null;
 			lastPlace = null;
+			teleportOut[0] = null;
+			teleportOut[1] = null;
 		}
 		synchronized (lock)
 		{
@@ -318,9 +322,9 @@ final class DuoCoach implements Coach
 		DuoEngine.Player local;
 		private final int[] rocksSeen = new int[3];
 		private final int[] credits = new int[3];
-		// Since when the partner's check / flip has been waited for (by vent; -1 = not waiting).
-		private final double[] partnerCheckSince = {-1, -1, -1};
-		private final double[] partnerFlipSince = {-1, -1, -1};
+		// Since when a check / flip that is due has been waited for (by vent; -1 = not waiting).
+		private final double[] checkSince = {-1, -1, -1};
+		private final double[] flipSince = {-1, -1, -1};
 
 		void takeNewRocks(StrategyCoach.Observation obs)
 		{
@@ -357,14 +361,20 @@ final class DuoCoach implements Coach
 		}
 
 		@Override
+		public boolean known(int vent)
+		{
+			return o.rawVents[vent] != U;
+		}
+
+		@Override
 		public boolean check(DuoEngine.Player p, int vent)
 		{
 			if (o.rawVents[vent] != U)
 			{
-				partnerCheckSince[vent] = -1;
+				checkSince[vent] = -1;
 				return true;
 			}
-			return p != local && patience(partnerCheckSince, vent);
+			return p != local && patience(checkSince, vent, PARTNER_PATIENCE);
 		}
 
 		@Override
@@ -372,20 +382,25 @@ final class DuoCoach implements Coach
 		{
 			if (((o.chamberStatus >> vent) & 1) == (target ? 1 : 0))
 			{
-				partnerFlipSince[vent] = -1;
+				flipSince[vent] = -1;
 				return true;
 			}
-			return p != local && patience(partnerFlipSince, vent);
+			if (p == local)
+			{
+				return "fix".equals(why) && patience(flipSince, vent, OWN_FIX_PATIENCE);
+			}
+			return patience(flipSince, vent, PARTNER_PATIENCE);
 		}
 
-		private boolean patience(double[] since, int vent)
+		/** Waited this long (from the first ask, once the step is due) for a check or flip that hasn't shown. */
+		private boolean patience(double[] since, int vent, double seconds)
 		{
 			if (since[vent] < 0)
 			{
 				since[vent] = o.now;
 				return false;
 			}
-			if (o.now - since[vent] >= PARTNER_PATIENCE)
+			if (o.now - since[vent] >= seconds)
 			{
 				since[vent] = -1;
 				return true;
@@ -490,7 +505,7 @@ final class DuoCoach implements Coach
 		boolean north = engine.boulder >= 3;
 		if (p.exiting)
 		{
-			out.add(engine.teleported && engine.t < DuoEngine.RESET_TIME
+			out.add(engine.teleported && engine.t < DuoEngine.RESET_TIME || teleportOut(p)
 				? new Entry(CoachAction.TELEPORT, null, "Teleport out", null)
 				: leave());
 			return out;
@@ -584,6 +599,32 @@ final class DuoCoach implements Coach
 		return out;
 	}
 
+	// Leaving because of a predicted blow-up: teleport (true) or walk out (false), decided once.
+	private final Boolean[] teleportOut = new Boolean[2];
+	// The walk out has to beat the predicted blow-up by this much (platforms may have gone, you may
+	// not set off at once): walking time x 1.5 + 6 s.
+	static final double WALK_OUT_FACTOR = 1.5;
+	static final double WALK_OUT_SPARE = 6.0;
+
+	/**
+	 * Leaving for a predicted blow-up: teleport when the walk to the East stairs can't beat it with
+	 * room to spare. Decided when the leave comes up (it only gets closer).
+	 */
+	private boolean teleportOut(DuoEngine.Player p)
+	{
+		if (teleportOut[p.pid] == null)
+		{
+			Integer d = engine.dNow;
+			teleportOut[p.pid] = d != null && d - engine.t < engine.exitFrom(p) * WALK_OUT_FACTOR + WALK_OUT_SPARE;
+			if (teleportOut[p.pid])
+			{
+				engine.note(role(p.pid) + " teleports: blow-up due at " + at(d) + ", the walk out takes "
+					+ Math.round(engine.exitFrom(p)) + " s");
+			}
+		}
+		return teleportOut[p.pid];
+	}
+
 	private Entry leave()
 	{
 		return new Entry(CoachAction.LEAVE, MineLayout.Spot.STAIRS_EAST, "Leave by the East stairs", "E stair");
@@ -633,6 +674,7 @@ final class DuoCoach implements Coach
 		{
 			case "W": return "start";
 			case "E": return "E stair";
+			case "B2": return "B2w";
 			case "B3": return "B3w";
 			case "Ach": return "A chamber";
 			case "Bch": return "B chamber";
@@ -646,7 +688,7 @@ final class DuoCoach implements Coach
 			case "AvN": return "A vent N";
 			case "BvN": return "B vent N";
 			case "CvN": return "C vent N";
-			default: return node; // B1, B2, B4, B5, B1e, B2e, B3e
+			default: return node; // B1, B4, B5, B1e, B2e, B3e
 		}
 	}
 
