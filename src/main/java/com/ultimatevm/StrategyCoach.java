@@ -16,7 +16,7 @@ import java.util.function.Function;
  *
  * <p>Pure logic: the plugin feeds it an {@link Observation} every tick and boulder-break events.
  */
-final class StrategyCoach
+final class StrategyCoach implements Coach
 {
 	static final double TICK = 0.6;
 	static final int RESET_TIME = 300;
@@ -48,6 +48,8 @@ final class StrategyCoach
 		int predictorVersion;
 		/** Which rock piles have a rock to take (A, B, C). */
 		boolean[] rockAvailable = {true, true, true};
+		/** Rocks this player has taken from each pile (A, B, C) this game. */
+		int[] rocksTaken = new int[3];
 	}
 
 	/** Receives a record of every decision with its inputs (the coach trace). */
@@ -332,7 +334,8 @@ final class StrategyCoach
 		this.predictorSource = predictorSource;
 	}
 
-	void setTrace(TraceSink trace)
+	@Override
+	public void setTrace(TraceSink trace)
 	{
 		this.trace = trace;
 	}
@@ -359,13 +362,15 @@ final class StrategyCoach
 		trace.record("decision", m);
 	}
 
-	void setBackground(java.util.concurrent.Executor background)
+	@Override
+	public void setBackground(java.util.concurrent.Executor background)
 	{
 		this.background = background;
 	}
 
 	/** True while background work started by the coach hasn't finished (tests wait on it). */
-	boolean isWorking()
+	@Override
+	public boolean isWorking()
 	{
 		for (PendingDecision d : pending)
 		{
@@ -384,7 +389,8 @@ final class StrategyCoach
 		return false;
 	}
 
-	void reset()
+	@Override
+	public void reset()
 	{
 		generation++;
 		pending.clear();
@@ -424,20 +430,23 @@ final class StrategyCoach
 	}
 
 	/** Decisions made since the last call (for chat / the log). */
-	List<String> takeLog()
+	@Override
+	public List<String> takeLog()
 	{
 		List<String> out = new ArrayList<>(log);
 		log.clear();
 		return out;
 	}
 
-	int getBouldersBroken()
+	@Override
+	public int getBouldersBroken()
 	{
 		return bouldersBroken;
 	}
 
 	/** The coach's state, for the debug view. */
-	List<String> debugLines()
+	@Override
+	public List<String> debugLines()
 	{
 		List<String> out = new ArrayList<>();
 		out.add("Boulders broken: " + bouldersBroken + "   plan: " + (plan == null ? "-" : plan));
@@ -484,7 +493,8 @@ final class StrategyCoach
 	}
 
 	/** Someone left early with the mine still scaled to the starting team: leave too. */
-	void onMineScaled()
+	@Override
+	public void onMineScaled()
 	{
 		mineScaled = true;
 	}
@@ -513,7 +523,8 @@ final class StrategyCoach
 	// ------------------------------------------------------------------ events
 
 	/** Boulder number {@code number} (1-5) just broke. */
-	void onBoulderBroken(int number, Observation o)
+	@Override
+	public void onBoulderBroken(int number, Observation o)
 	{
 		if (number <= bouldersBroken)
 		{
@@ -1010,7 +1021,8 @@ final class StrategyCoach
 	// ------------------------------------------------------------------ every tick
 
 	/** Updates the next step from what the plugin sees this tick. */
-	Instruction update(Observation o)
+	@Override
+	public Instruction update(Observation o)
 	{
 		current = compute(o);
 		if (current != null)
@@ -1118,7 +1130,19 @@ final class StrategyCoach
 	static final String UNKNOWN_NEXT = "???";
 
 	/** In the lobby: the strategy starts from the West stairs (B1 is mined from its north-west corner). */
-	static Instruction lobbyInstruction()
+	@Override
+	public Instruction lobbyInstruction()
+	{
+		return soloLobbyInstruction();
+	}
+
+	@Override
+	public String kind()
+	{
+		return "solo";
+	}
+
+	static Instruction soloLobbyInstruction()
 	{
 		Instruction i = new Instruction(CoachAction.START, MineLayout.Spot.STAIRS_WEST, "Go down the West stairs",
 			"B1 is mined from its north-west corner", false);

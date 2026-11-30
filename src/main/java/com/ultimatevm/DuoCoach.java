@@ -1,0 +1,679 @@
+package com.ultimatevm;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * The duo strategy coach for one role (West or East). It runs {@link DuoEngine} - the simulator's
+ * duo strategy, both players - against what the game shows: a check is done once the vent shows, a
+ * fix or cap once the chamber has flipped, a rock once it's in your hands, a boulder once it breaks.
+ * Your partner's steps are taken as done when the mine shows them (or, if it never does, after a
+ * while). The instruction is your role's next step; the detail says what your partner is doing.
+ */
+final class DuoCoach implements Coach
+{
+	private static final double TICK = DuoEngine.TICK;
+	private static final int U = VentRules.UNKNOWN;
+	/** How long the partner's check or flip may be late before it's taken as skipped. */
+	static final double PARTNER_PATIENCE = 20.0;
+	private static final String[] VENT = {"A", "B", "C"};
+
+	private final boolean west;
+	private final StrategyCoach.PredictorSource predictors;
+	private java.util.concurrent.Executor background;
+	private StrategyCoach.TraceSink trace;
+
+	// Engine state (only touched while processing, under `work`).
+	private final Object work = new Object();
+	private DuoEngine engine;
+	private PluginWorld world;
+	private String lastPlace;
+
+	// Hand-over between the game thread and the processing.
+	private final Object lock = new Object();
+	private StrategyCoach.Observation latest;
+	private boolean updatePending;
+	private int broken;
+	private boolean mineScaled;
+	private boolean running;
+	private final List<String> log = new ArrayList<>();
+	private volatile StrategyCoach.Instruction shown;
+	private volatile List<String> debug = Collections.emptyList();
+
+	DuoCoach(boolean west, StrategyCoach.PredictorSource predictors)
+	{
+		this.west = west;
+		this.predictors = predictors;
+	}
+
+	@Override
+	public String kind()
+	{
+		return west ? "duo-west" : "duo-east";
+	}
+
+	private String me()
+	{
+		return west ? "West" : "East";
+	}
+
+	private static String role(int pid)
+	{
+		return pid == DuoEngine.WEST ? "West" : "East";
+	}
+
+	@Override
+	public StrategyCoach.Instruction lobbyInstruction()
+	{
+		return lobbyInstruction(west);
+	}
+
+	static StrategyCoach.Instruction lobbyInstruction(boolean west)
+	{
+		StrategyCoach.Instruction i = west
+			? new StrategyCoach.Instruction(CoachAction.START, MineLayout.Spot.STAIRS_WEST, "Go down the West stairs",
+				"Duo West: take the A rock, check A and B, then mine B1 from the west", false)
+			: new StrategyCoach.Instruction(CoachAction.START, MineLayout.Spot.STAIRS_EAST, "Go down the East stairs",
+				"Duo East: mine B1 from the east", false);
+		i.next = west ? "Take a rock from the A pile" : "Mine boulder 1";
+		return i;
+	}
+
+	@Override
+	public void setTrace(StrategyCoach.TraceSink trace)
+	{
+		this.trace = trace;
+	}
+
+	@Override
+	public void setBackground(java.util.concurrent.Executor background)
+	{
+		this.background = background;
+	}
+
+	@Override
+	public boolean isWorking()
+	{
+		synchronized (lock)
+		{
+			return running;
+		}
+	}
+
+	@Override
+	public void reset()
+	{
+		synchronized (work)
+		{
+			engine = null;
+			world = null;
+			lastPlace = null;
+		}
+		synchronized (lock)
+		{
+			latest = null;
+			updatePending = false;
+			broken = 0;
+			mineScaled = false;
+			log.clear();
+		}
+		shown = null;
+		debug = Collections.emptyList();
+	}
+
+	@Override
+	public void onBoulderBroken(int number, StrategyCoach.Observation o)
+	{
+		synchronized (lock)
+		{
+			broken = Math.max(broken, number);
+		}
+	}
+
+	@Override
+	public void onMineScaled()
+	{
+		synchronized (lock)
+		{
+			mineScaled = true;
+		}
+	}
+
+	@Override
+	public int getBouldersBroken()
+	{
+		synchronized (lock)
+		{
+			return broken;
+		}
+	}
+
+	@Override
+	public List<String> takeLog()
+	{
+		synchronized (lock)
+		{
+			List<String> out = new ArrayList<>(log);
+			log.clear();
+			return out;
+		}
+	}
+
+	@Override
+	public List<String> debugLines()
+	{
+		return debug;
+	}
+
+	@Override
+	public StrategyCoach.Instruction update(StrategyCoach.Observation o)
+	{
+		boolean start;
+		synchronized (lock)
+		{
+			latest = o;
+			updatePending |= o.stabilityUpdate;
+			start = !running;
+			running = true;
+		}
+		if (start)
+		{
+			if (background == null)
+			{
+				drain();
+			}
+			else
+			{
+				background.execute(this::drain);
+			}
+		}
+		StrategyCoach.Instruction i = shown;
+		return i != null ? i : waiting();
+	}
+
+	private static StrategyCoach.Instruction waiting()
+	{
+		return new StrategyCoach.Instruction(CoachAction.WAIT, null, "Working out the next step", null, false);
+	}
+
+	/** Processes the latest observation (and any newer that arrives meanwhile). */
+	private void drain()
+	{
+		while (true)
+		{
+			StrategyCoach.Observation o;
+			boolean update;
+			int brokenNow;
+			boolean scaled;
+			synchronized (lock)
+			{
+				if (latest == null)
+				{
+					running = false;
+					return;
+				}
+				o = latest;
+				latest = null;
+				update = updatePending;
+				updatePending = false;
+				brokenNow = broken;
+				scaled = mineScaled;
+			}
+			List<String> notes;
+			synchronized (work)
+			{
+				try
+				{
+					process(o, update, brokenNow, scaled);
+				}
+				catch (RuntimeException e)
+				{
+					if (engine != null)
+					{
+						engine.note("coach error: " + e);
+					}
+				}
+				notes = engine == null ? Collections.emptyList() : engine.takeLog();
+			}
+			if (!notes.isEmpty())
+			{
+				synchronized (lock)
+				{
+					for (String n : notes)
+					{
+						log.add(n.replace("P0", "East").replace("P1", "West"));
+					}
+				}
+				if (trace != null)
+				{
+					for (String n : notes)
+					{
+						java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
+						m.put("text", n.replace("P0", "East").replace("P1", "West"));
+						trace.record("duo", m);
+					}
+				}
+			}
+		}
+	}
+
+	// ------------------------------------------------------------ the game -> the engine
+
+	private void process(StrategyCoach.Observation o, boolean update, int brokenNow, boolean scaled)
+	{
+		if (engine == null)
+		{
+			world = new PluginWorld();
+			engine = new DuoEngine(world);
+			engine.t = o.now;
+			engine.start();
+			lastPlace = west ? "start" : "E stair";
+		}
+		world.o = o;
+		world.local = engine.players[west ? DuoEngine.WEST : DuoEngine.EAST];
+		DuoEngine.Player mine = world.local;
+		DuoEngine.Player partner = engine.players[west ? DuoEngine.EAST : DuoEngine.WEST];
+		world.takeNewRocks(o);
+		mine.rocks = o.rocksInHand;
+		mine.caps = o.capsMade;
+		engine.t = Math.max(engine.t, o.now);
+		if (o.now >= DuoEngine.RESET_TIME && !engine.resetDone)
+		{
+			engine.reset();
+		}
+		while (engine.boulder < Math.min(5, brokenNow))
+		{
+			engine.boulderBroke();
+		}
+		if (partner.outAt == null && (o.playerCount < 2 || scaled))
+		{
+			// The partner has left: carry on alone (the mine stays scaled to two: leave).
+			partner.outAt = o.now;
+			partner.mining = false;
+			partner.steps.clear();
+			engine.note("P" + partner.pid + " has left");
+			if (scaled && mine.active())
+			{
+				engine.leave(mine);
+			}
+		}
+		if (update)
+		{
+			engine.onUpdate();
+		}
+		engine.step(o.now);
+		// Your rocks and caps are what the game shows (the engine counts its own as it goes).
+		mine.rocks = o.rocksInHand;
+		mine.caps = o.capsMade;
+		shown = instruction(o);
+		debug = debugLines(o);
+	}
+
+	/** The game seen by the engine: what the plugin observes, and confirmations of each action. */
+	private final class PluginWorld implements DuoEngine.World
+	{
+		StrategyCoach.Observation o;
+		DuoEngine.Player local;
+		private final int[] rocksSeen = new int[3];
+		private final int[] credits = new int[3];
+		// Since when the partner's check / flip has been waited for (by vent; -1 = not waiting).
+		private final double[] partnerCheckSince = {-1, -1, -1};
+		private final double[] partnerFlipSince = {-1, -1, -1};
+
+		void takeNewRocks(StrategyCoach.Observation obs)
+		{
+			for (int i = 0; i < 3; i++)
+			{
+				int n = obs.rocksTaken == null ? 0 : obs.rocksTaken[i];
+				credits[i] += Math.max(0, n - rocksSeen[i]);
+				rocksSeen[i] = Math.max(rocksSeen[i], n);
+			}
+		}
+
+		@Override
+		public StrategyPredictor predictor()
+		{
+			return predictors.get(o);
+		}
+
+		@Override
+		public int chambers()
+		{
+			return o.chamberStatus;
+		}
+
+		@Override
+		public int stability()
+		{
+			return o.stability;
+		}
+
+		@Override
+		public boolean early()
+		{
+			return true;
+		}
+
+		@Override
+		public boolean check(DuoEngine.Player p, int vent)
+		{
+			if (o.rawVents[vent] != U)
+			{
+				partnerCheckSince[vent] = -1;
+				return true;
+			}
+			return p != local && patience(partnerCheckSince, vent);
+		}
+
+		@Override
+		public boolean flip(DuoEngine.Player p, int vent, boolean target, String why)
+		{
+			if (((o.chamberStatus >> vent) & 1) == (target ? 1 : 0))
+			{
+				partnerFlipSince[vent] = -1;
+				return true;
+			}
+			return p != local && patience(partnerFlipSince, vent);
+		}
+
+		private boolean patience(double[] since, int vent)
+		{
+			if (since[vent] < 0)
+			{
+				since[vent] = o.now;
+				return false;
+			}
+			if (o.now - since[vent] >= PARTNER_PATIENCE)
+			{
+				since[vent] = -1;
+				return true;
+			}
+			return false;
+		}
+
+		@Override
+		public boolean takeRock(DuoEngine.Player p, int pile)
+		{
+			if (p != local)
+			{
+				return true;
+			}
+			if (credits[pile] > 0)
+			{
+				credits[pile]--;
+				return true;
+			}
+			return false;
+		}
+
+		@Override
+		public double rockReady(int pile, double modelGuess)
+		{
+			if (o.rockAvailable == null)
+			{
+				return modelGuess;
+			}
+			return o.rockAvailable[pile] ? Math.min(modelGuess, o.now) : Math.max(modelGuess, o.now + TICK);
+		}
+	}
+
+	// ------------------------------------------------------------ the engine -> the instruction
+
+	/** One thing to do, as the player sees it. */
+	private static final class Entry
+	{
+		final CoachAction action;
+		final MineLayout.Spot spot;
+		final String text;
+		final String place;
+		String detail;
+
+		Entry(CoachAction action, MineLayout.Spot spot, String text, String place)
+		{
+			this.action = action;
+			this.spot = spot;
+			this.text = text;
+			this.place = place;
+		}
+	}
+
+	private StrategyCoach.Instruction instruction(StrategyCoach.Observation o)
+	{
+		DuoEngine.Player me = world.local;
+		DuoEngine.Player partner = engine.players[1 - me.pid];
+		List<Entry> plan = entries(me, o);
+		if (plan.isEmpty())
+		{
+			return new StrategyCoach.Instruction(CoachAction.WAIT, null, me.outAt != null ? "Out of the mine" : "Waiting", null, false);
+		}
+		Entry e = plan.get(0);
+		String detail = e.detail;
+		if (e.action == CoachAction.MINE_BOULDER && partner.active() && !partner.mining)
+		{
+			List<Entry> theirs = entries(partner, o);
+			if (!theirs.isEmpty() && theirs.get(0).action != CoachAction.MINE_BOULDER)
+			{
+				String p = role(partner.pid) + ": " + lower(theirs.get(0).text);
+				detail = detail == null ? p : detail + "; " + p;
+			}
+		}
+		boolean urgent = e.action == CoachAction.LEAVE || e.action == CoachAction.TELEPORT;
+		StrategyCoach.Instruction i = new StrategyCoach.Instruction(e.action, e.spot, e.text, detail, urgent);
+		i.next = plan.size() > 1 ? plan.get(1).text : null;
+		i.place = e.place;
+		i.nextPlace = plan.size() > 1 ? plan.get(1).place : null;
+		if (shown != null && shown.place != null && !java.util.Objects.equals(shown.place, e.place)
+			&& !java.util.Objects.equals(shown.text, e.text))
+		{
+			// The last step's place is where you're coming from.
+			lastPlace = shown.place;
+		}
+		i.from = lastPlace;
+		return i;
+	}
+
+	private static String lower(String s)
+	{
+		return s.isEmpty() ? s : Character.toLowerCase(s.charAt(0)) + s.substring(1);
+	}
+
+	/** The player's steps as things to do, in order (walking folded into where it leads). */
+	private List<Entry> entries(DuoEngine.Player p, StrategyCoach.Observation o)
+	{
+		List<Entry> out = new ArrayList<>();
+		if (p.outAt != null)
+		{
+			return out;
+		}
+		boolean north = engine.boulder >= 3;
+		if (p.exiting)
+		{
+			out.add(engine.teleported && engine.t < DuoEngine.RESET_TIME
+				? new Entry(CoachAction.TELEPORT, null, "Teleport out", null)
+				: leave());
+			return out;
+		}
+		if (p.mining)
+		{
+			out.add(mine(p, engine.bnode(p), o));
+		}
+		String node = p.node;
+		int chamberB = (o.chamberStatus >> 1) & 1;
+		for (DuoEngine.Step st : p.steps)
+		{
+			switch (st.kind)
+			{
+				case "go":
+				case "arrive_at":
+					node = st.s;
+					break;
+				case "check":
+					out.add(check(DuoEngine.vi(st.s), north, null));
+					break;
+				case "at":
+					if (st.what.equals("fix"))
+					{
+						int v = DuoEngine.vi(st.s);
+						out.add(new Entry(CoachAction.FIX_CHAMBER, MineLayout.Spot.chamber(v),
+							"Fix the " + st.s + " chamber", place(st.s + "ch")));
+						out.get(out.size() - 1).detail = st.target ? "block it" : "unblock it";
+					}
+					else
+					{
+						int v = DuoEngine.vi(st.s);
+						String when = st.t > engine.t + 1 ? at(st.t) : null;
+						out.add(check(v, north || st.t >= DuoEngine.RESET_TIME, when));
+					}
+					break;
+				case "mine":
+					out.add(mine(p, node.matches("B[1-5]e?") ? node : engine.bnode(p), o));
+					return out;
+				case "rock":
+				{
+					int v = DuoEngine.vi(st.s);
+					out.add(new Entry(CoachAction.TAKE_ROCK, MineLayout.Spot.rock(v), "Take a rock from the " + st.s + " pile",
+						place(st.s + "r")));
+					break;
+				}
+				case "cap":
+				case "capdone":
+				{
+					boolean block = st.is("capdone") ? st.target : chamberB == 0;
+					Entry c = new Entry(CoachAction.CAP_CHAMBER, MineLayout.Spot.CHAMBER_B,
+						(block ? "Block" : "Unblock") + " the B chamber", "B chamber");
+					c.detail = "a cap (" + Math.min(DuoEngine.MAX_PAID_CAPS, p.caps + 1) + "/6)";
+					out.add(c);
+					chamberB = block ? 1 : 0;
+					break;
+				}
+				case "teamcap":
+				{
+					DuoEngine.Player other = engine.players[1 - p.pid];
+					if (p.caps >= DuoEngine.MAX_PAID_CAPS && (p.rocks == 0 || !other.active() || other.caps >= DuoEngine.MAX_PAID_CAPS))
+					{
+						break; // nothing for you to do at the chamber: on to the exit
+					}
+					Entry c = new Entry(CoachAction.CAP_CHAMBER, MineLayout.Spot.CHAMBER_B, "Cap the B chamber", "B chamber");
+					c.detail = "end caps (" + p.caps + "/6 so far)";
+					out.add(c);
+					break;
+				}
+				case "goto":
+				{
+					Entry b = new Entry(CoachAction.MINE_BOULDER, null, "Build the platforms to boulder 5", "B5");
+					b.detail = "then mine it; your partner caps while it rolls in";
+					out.add(b);
+					node = st.s;
+					break;
+				}
+				case "gob5":
+					node = "B5";
+					break;
+				case "exit":
+					out.add(leave());
+					return out;
+				case "teleport":
+					out.add(new Entry(CoachAction.TELEPORT, null, "Teleport out", null));
+					return out;
+				default:
+					break; // pause, condfix, endcap, out
+			}
+		}
+		return out;
+	}
+
+	private Entry leave()
+	{
+		return new Entry(CoachAction.LEAVE, MineLayout.Spot.STAIRS_EAST, "Leave by the East stairs", "E stair");
+	}
+
+	private Entry check(int vent, boolean north, String when)
+	{
+		Entry e = new Entry(CoachAction.CHECK_VENT, MineLayout.Spot.vent(vent, north),
+			"Check the " + VENT[vent] + " vent" + (when == null ? "" : " at " + when), VENT[vent] + " vent" + (north ? " N" : ""));
+		return e;
+	}
+
+	/** Mining (or about to mine) at node: B1-B3 from your side. */
+	private Entry mine(DuoEngine.Player p, String node, StrategyCoach.Observation o)
+	{
+		int n = Math.min(5, node.charAt(1) - '0');
+		Entry e = new Entry(CoachAction.MINE_BOULDER, null, "Mine boulder " + n, place(node));
+		if (node.endsWith("e"))
+		{
+			e.detail = "from the east side";
+		}
+		else if (n <= 3 && p.side == 'w' && n > 1)
+		{
+			e.detail = "from the west side";
+		}
+		// The East player's C/B run around 5:00: when to set off.
+		Double depart = p == engine.cPrePlayer() ? engine.cPrecheckDepart() : null;
+		if (depart != null && n == 4 && depart > engine.t)
+		{
+			String when = "leave for the C vent at " + at(depart);
+			e.detail = e.detail == null ? when : e.detail + "; " + when;
+		}
+		return e;
+	}
+
+	/** Game clock time of a game second (0:00-10:00). */
+	private static String at(double seconds)
+	{
+		int s = (int) Math.floor(seconds);
+		return String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60);
+	}
+
+	/** The route name (coach_paths.json) of an engine node. */
+	static String place(String node)
+	{
+		switch (node)
+		{
+			case "W": return "start";
+			case "E": return "E stair";
+			case "B3": return "B3w";
+			case "Ach": return "A chamber";
+			case "Bch": return "B chamber";
+			case "Cch": return "C chamber";
+			case "Ar": return "A rock";
+			case "Br": return "B rock";
+			case "Cr": return "C rock";
+			case "Av": return "A vent";
+			case "Bv": return "B vent";
+			case "Cv": return "C vent";
+			case "AvN": return "A vent N";
+			case "BvN": return "B vent N";
+			case "CvN": return "C vent N";
+			default: return node; // B1, B2, B4, B5, B1e, B2e, B3e
+		}
+	}
+
+	// ------------------------------------------------------------ debugging
+
+	private List<String> debugLines(StrategyCoach.Observation o)
+	{
+		List<String> lines = new ArrayList<>();
+		lines.add(String.format(Locale.ROOT, "Duo %s  t=%.1f  boulder %d  reset %s  C/B run %s  half-2 checks %s", me(), engine.t,
+			engine.boulder + 1, engine.resetDone, engine.cPre, engine.h2ChecksPending));
+		for (DuoEngine.Player p : engine.players)
+		{
+			StringBuilder steps = new StringBuilder();
+			for (int k = 0; k < Math.min(5, p.steps.size()); k++)
+			{
+				steps.append(k == 0 ? "" : " ").append(p.steps.get(k));
+			}
+			lines.add(String.format(Locale.ROOT, "%s%s: at %s%s caps %d rocks %d%s leave %s | %s", role(p.pid), p == world.local ? " (you)" : "",
+				p.node, p.mining ? " mining" : "", p.caps, p.rocks, p.trip != null ? (p.trip.cap ? " cap pair" : " trip " + p.trip.stops) : "",
+				p.leaveAt == null ? "-" : String.format(Locale.ROOT, "%.0f", p.leaveAt), steps));
+		}
+		StringBuilder pend = new StringBuilder();
+		for (DuoEngine.Act a : engine.pending)
+		{
+			pend.append(String.format(Locale.ROOT, " %s@%.0f", a.v, a.t));
+		}
+		lines.add("Fixes on the way:" + (pend.length() == 0 ? " none" : pend) + "   predicted blow-up " + engine.dNow);
+		return lines;
+	}
+}

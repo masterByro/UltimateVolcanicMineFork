@@ -104,14 +104,14 @@ final class MineLayout
 		objects.removeIf(o -> o == object);
 	}
 
-	/** In the lobby: the staircase down to the mine's West stairs (the more westerly), or null. */
-	TileObject lobbyWestStairs(int plane)
+	/** In the lobby: the staircase down to the mine's West (the more westerly) or East stairs, or null. */
+	TileObject lobbyStairs(int plane, boolean west)
 	{
 		TileObject best = null;
 		for (TileObject o : objects)
 		{
 			if (o.getId() == LOBBY_STAIRCASE_ID && o.getWorldLocation().getPlane() == plane
-				&& (best == null || o.getWorldLocation().getX() < best.getWorldLocation().getX()))
+				&& (best == null || (o.getWorldLocation().getX() < best.getWorldLocation().getX()) == west))
 			{
 				best = o;
 			}

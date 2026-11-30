@@ -904,10 +904,37 @@ public final class Simulator
 	private static int firstBlowUpTime(int a, int b, int c, int chamberStatus, int stability, int startTime, int endTime,
 		FlipTimes flips)
 	{
+		return project(a, b, c, chamberStatus, stability, startTime, endTime, flips, false);
+	}
+
+	/**
+	 * For each candidate, its stability at endTime (no earthquakes, with these flips), or -1 if it
+	 * blows up first. The duo coach prices the stability the mine reaches 5:00 with.
+	 */
+	public static int[] finalStabilities(List<int[]> candidates, int chamberStatus, int stability, int time, int endTime,
+		List<FlipEvent> flipEvents)
+	{
+		List<FlipEvent> sortedEvents = new ArrayList<>(flipEvents == null ? Collections.emptyList() : flipEvents);
+		sortedEvents.sort((left, right) -> Integer.compare(left.time, right.time));
+		FlipTimes flips = new FlipTimes(sortedEvents);
+		int startTime = clamp(time, 0, EXTENDED_MAX_TIME);
+		int[] out = new int[candidates.size()];
+		for (int i = 0; i < out.length; i++)
+		{
+			int[] v = candidates.get(i);
+			out[i] = project(v[0], v[1], v[2], chamberStatus, stability, startTime, endTime, flips, true);
+		}
+		return out;
+	}
+
+	/** The run behind both: the blow-up second (or NEVER), or with finalStability the end stability (or -1). */
+	private static int project(int a, int b, int c, int chamberStatus, int stability, int startTime, int endTime,
+		FlipTimes flips, boolean finalStability)
+	{
 		int s = clamp(stability, MIN_STABILITY, MAX_STABILITY);
 		if (s <= 0 && !isStabilityUpdateTime(startTime))
 		{
-			return startTime;
+			return finalStability ? -1 : startTime;
 		}
 		int chamber = chamberStatus;
 		int next = 0;
@@ -936,11 +963,11 @@ public final class Simulator
 				s = clamp(s + VentRules.stabilityChange(a, b, c), MIN_STABILITY, MAX_STABILITY);
 				if (s <= 0)
 				{
-					return t;
+					return finalStability ? -1 : t;
 				}
 			}
 		}
-		return NEVER;
+		return finalStability ? s : NEVER;
 	}
 
 	private static int clamp(int value, int min, int max)

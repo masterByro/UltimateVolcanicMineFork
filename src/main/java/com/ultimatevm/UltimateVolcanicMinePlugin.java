@@ -104,15 +104,19 @@ public class UltimateVolcanicMinePlugin extends Plugin
 
 	// Where the mine's vents, chambers, rocks and staircases are (for the coach's highlights).
 	private final MineLayout mineLayout = new MineLayout();
-	// The simulator's best strategy, played alongside: always the one next step.
-	private StrategyCoach coach;
+	// The simulator's best strategy, played alongside: always the one next step (solo, or a duo role).
+	private Coach coach;
+	// The coach for this game has been picked (from the Team & Role setting and the player count).
+	private boolean coachPicked;
 	private StrategyCoach.Observation lastObservation;
 	private String lastCoachText;
 	private String lastCoachNext;
 	// Large Rocks the player is carrying (taken from a pile, used up blocking a chamber).
 	private int rocksInHand;
-	// Chamber flips this game (each pays as a cap, up to 6).
+	// Chamber flips this game by this player (each pays as a cap, up to 6).
 	private int chamberFlips;
+	// Rocks this player has taken from each pile (A, B, C) this game.
+	private final int[] rocksTakenByPile = new int[3];
 	// A player leaving with more than 6:30 on the clock leaves the mine scaled to the starting team.
 	static final int MINE_SCALED_CUTOFF_TICKS = 650;
 	// The coach's predictor waits while more vent combinations than this are possible (never, in
@@ -317,10 +321,8 @@ public class UltimateVolcanicMinePlugin extends Plugin
 		capInfoBox = new CapCounterInfoBox(capCounter, this);
 		blowUpChanceInfoBox = new BlowUpChanceInfoBox(this);
 		blowUpChanceInfoBoxShown = false;
-		coach = new StrategyCoach(this::coachPredictor);
-		coach.setBackground(executor);
 		coachTracer = new CoachTracer(drawManager, executor);
-		coach.setTrace((type, fields) -> coachTracer.record(type, fields));
+		coach = newCoach(UltimateVolcanicMineConfig.CoachTeam.SOLO);
 		coachDebugOverlay.setLines(this::coachDebugLines);
 		coachPaths = CoachPaths.load();
 		coachPathOverlay.setSources(mineLayout, coachPaths);
@@ -425,7 +427,9 @@ public class UltimateVolcanicMinePlugin extends Plugin
 			// Waiting in the lobby: say which staircase to go down.
 			if (coach != null && client.getVarbitValue(VARBIT_GAME_STATE) == VM_GAME_STATE_IN_LOBBY)
 			{
-				showCoach(StrategyCoach.lobbyInstruction());
+				UltimateVolcanicMineConfig.CoachTeam team = config.coachTeam();
+				showCoach(team.isDuo() ? DuoCoach.lobbyInstruction(team == UltimateVolcanicMineConfig.CoachTeam.DUO_WEST)
+					: StrategyCoach.soloLobbyInstruction());
 			}
 			return;
 		}
@@ -604,6 +608,37 @@ public class UltimateVolcanicMinePlugin extends Plugin
 		return remainingTicks > MINE_SCALED_CUTOFF_TICKS;
 	}
 
+	private Coach newCoach(UltimateVolcanicMineConfig.CoachTeam team)
+	{
+		Coach c = team.isDuo()
+			? new DuoCoach(team == UltimateVolcanicMineConfig.CoachTeam.DUO_WEST, this::coachPredictor)
+			: new StrategyCoach(this::coachPredictor);
+		c.setBackground(executor);
+		c.setTrace((type, fields) -> coachTracer.record(type, fields));
+		return c;
+	}
+
+	/** At the start of a game: the duo coach for your role in a two-player game (if set), else solo. */
+	private void pickCoach()
+	{
+		if (coachPicked)
+		{
+			return;
+		}
+		coachPicked = true;
+		int players = Math.max(1, client.getVarbitValue(VARBIT_PLAYER_COUNT));
+		UltimateVolcanicMineConfig.CoachTeam team = config.coachTeam().isDuo() && players == 2
+			? config.coachTeam() : UltimateVolcanicMineConfig.CoachTeam.SOLO;
+		if (!coach.kind().equals(team.isDuo() ? (team == UltimateVolcanicMineConfig.CoachTeam.DUO_WEST ? "duo-west" : "duo-east") : "solo"))
+		{
+			coach = newCoach(team);
+		}
+		if (config.coachTeam().isDuo() && players != 2 && config.showGuide() && config.coachChat())
+		{
+			client.addChatMessage(ChatMessageType.GAMEMESSAGE, "UVM", "Coaching solo: the duo strategy is for two players (" + players + " here)", null);
+		}
+	}
+
 	/** The coach's predictor: every set of vents still possible, or null while there are too many. */
 	private StrategyPredictor coachPredictor(StrategyCoach.Observation o)
 	{
@@ -634,6 +669,7 @@ public class UltimateVolcanicMinePlugin extends Plugin
 		o.playerCount = Math.max(1, client.getVarbitValue(VARBIT_PLAYER_COUNT));
 		o.stabilityUpdate = stabilityUpdate;
 		o.predictorVersion = java.util.Objects.hash(ventInference.getCount(), ventA, ventB, ventC, estimatedTimeRemaining / 10);
+		o.rocksTaken = rocksTakenByPile.clone();
 		o.rockAvailable = new boolean[]{
 			mineLayout.rockAvailable(MineLayout.Spot.ROCK_A),
 			mineLayout.rockAvailable(MineLayout.Spot.ROCK_B),
@@ -667,6 +703,7 @@ public class UltimateVolcanicMinePlugin extends Plugin
 		{
 			return;
 		}
+		pickCoach();
 		if (coachTracer != null)
 		{
 			coachTracer.setClock(gameTicks, estimatedTimeRemaining);
@@ -686,6 +723,7 @@ public class UltimateVolcanicMinePlugin extends Plugin
 	{
 		java.util.Map<String, Object> header = new java.util.LinkedHashMap<>();
 		header.put("format", "uvm-coach-1");
+		header.put("coach", coach.kind());
 		header.put("players", client.getVarbitValue(VARBIT_PLAYER_COUNT));
 		header.put("stability", stability);
 		header.put("miningXp", client.getSkillExperience(Skill.MINING));
@@ -1317,8 +1355,8 @@ public class UltimateVolcanicMinePlugin extends Plugin
 			if (lastKnownChamberStatus != -1 && lastKnownChamberStatus != chamberStatus)
 			{
 				handleChamberStatusChanged(lastKnownChamberStatus, chamberStatus);
-				int changed = lastKnownChamberStatus ^ chamberStatus;
-				traceEvent("chamber", "from", lastKnownChamberStatus, "to", chamberStatus);
+				int changed = myFlips(lastKnownChamberStatus ^ chamberStatus);
+				traceEvent("chamber", "from", lastKnownChamberStatus, "to", chamberStatus, "mine", changed);
 				chamberFlips += Integer.bitCount(changed);
 				// Blocking a chamber uses up a rock in hand.
 				rocksInHand = Math.max(0, rocksInHand - Integer.bitCount(changed & chamberStatus));
@@ -1387,6 +1425,57 @@ public class UltimateVolcanicMinePlugin extends Plugin
 		}
 	}
 
+	/**
+	 * Of these flipped chambers (bits), the ones this player flipped: all of them alone; in a team, the
+	 * ones you're standing at (within a few tiles of the chamber).
+	 */
+	private int myFlips(int changed)
+	{
+		if (Math.max(1, client.getVarbitValue(VARBIT_PLAYER_COUNT)) <= 1)
+		{
+			return changed;
+		}
+		Player player = client.getLocalPlayer();
+		WorldPoint origin = mineLayout.westStairs();
+		if (player == null || origin == null)
+		{
+			return changed;
+		}
+		int mine = 0;
+		for (int v = 0; v < 3; v++)
+		{
+			MineLayout.Spot chamber = MineLayout.Spot.chamber(v);
+			WorldPoint at = new WorldPoint(origin.getX() + chamber.dx, origin.getY() + chamber.dy, origin.getPlane());
+			if ((changed & (1 << v)) != 0 && player.getWorldLocation().distanceTo(at) <= FLIP_DISTANCE)
+			{
+				mine |= 1 << v;
+			}
+		}
+		return mine;
+	}
+
+	// How far from a chamber's labelled spot a player flipping it stands.
+	private static final int FLIP_DISTANCE = 4;
+
+	/** Which rock pile (0 = A) an object is at, or -1. */
+	private int rockPile(WorldPoint location)
+	{
+		WorldPoint origin = mineLayout.westStairs();
+		if (origin == null || location == null)
+		{
+			return -1;
+		}
+		for (int v = 0; v < 3; v++)
+		{
+			MineLayout.Spot rock = MineLayout.Spot.rock(v);
+			if (Math.max(Math.abs(location.getX() - origin.getX() - rock.dx), Math.abs(location.getY() - origin.getY() - rock.dy)) <= 3)
+			{
+				return v;
+			}
+		}
+		return -1;
+	}
+
 	@Subscribe
 	void onGameObjectDespawned(GameObjectDespawned event) {
 		mineLayout.onDespawned(event.getGameObject());
@@ -1398,7 +1487,12 @@ public class UltimateVolcanicMinePlugin extends Plugin
 			if (player != null && player.getWorldLocation().distanceTo(event.getGameObject().getWorldLocation()) <= ROCK_TAKE_DISTANCE)
 			{
 				rocksInHand++;
-				traceEvent("rock_taken", "rocks", rocksInHand);
+				int pile = rockPile(event.getGameObject().getWorldLocation());
+				if (pile >= 0)
+				{
+					rocksTakenByPile[pile]++;
+				}
+				traceEvent("rock_taken", "rocks", rocksInHand, "pile", pile);
 			}
 		}
 	}
@@ -1435,6 +1529,8 @@ public class UltimateVolcanicMinePlugin extends Plugin
 		lastPoints = -1;
 		gameStartMiningXp = -1;
 		coach.reset();
+		coachPicked = false;
+		java.util.Arrays.fill(rocksTakenByPile, 0);
 		lastObservation = null;
 		lastCoachText = null;
 		lastCoachNext = null;

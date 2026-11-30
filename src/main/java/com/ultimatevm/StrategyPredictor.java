@@ -185,6 +185,36 @@ final class StrategyPredictor
 	}
 
 	/**
+	 * Expected value of riskByStability[stability at endTime] over the candidates (with these fixes);
+	 * a candidate blowing up before then counts 1. The duo coach's price on the 5:00 stability.
+	 */
+	double expectedByFinalStability(List<Simulator.FlipEvent> flips, int endTime, double[] riskByStability)
+	{
+		if (isEmpty())
+		{
+			return 0;
+		}
+		int[] finals = Simulator.finalStabilities(candidates, chamberStatus, stability, time, endTime, flips);
+		double sum = 0;
+		for (int i = 0; i < finals.length; i++)
+		{
+			sum += weights[i] * (finals[i] < 0 ? 1.0 : riskByStability[Math.min(100, finals[i])]);
+		}
+		return sum / totalWeight;
+	}
+
+	/** The vent's value as the simulator's tracker works in it (blocked: 100 - v), if every candidate agrees. */
+	Integer knownEffectiveValue(int vent)
+	{
+		if (!isKnown(vent))
+		{
+			return null;
+		}
+		int v = candidates.get(0)[vent];
+		return (chamberStatus & (1 << vent)) != 0 ? 100 - v : v;
+	}
+
+	/**
 	 * The chance vent (0 = A) is heading away from 50: below 50 and falling (chamber open) or above
 	 * 50 and rising (chamber blocked) - the simulator's "effective value below 50".
 	 */

@@ -16,6 +16,32 @@ public interface UltimateVolcanicMineConfig extends Config
 		NUMBER
 	}
 
+	/** Who the strategy coach plays for: solo, or one of the duo strategy's two roles. */
+	enum CoachTeam
+	{
+		SOLO("Solo"),
+		DUO_WEST("Duo: West role"),
+		DUO_EAST("Duo: East role");
+
+		private final String label;
+
+		CoachTeam(String label)
+		{
+			this.label = label;
+		}
+
+		boolean isDuo()
+		{
+			return this != SOLO;
+		}
+
+		@Override
+		public String toString()
+		{
+			return label;
+		}
+	}
+
 	@ConfigSection(
 			name = "Display",
 			description = "All the options for how your interface to look",
@@ -120,17 +146,6 @@ public interface UltimateVolcanicMineConfig extends Config
 		return false;
 	}
 	@ConfigItem(
-			keyName = "showGuide",
-			name = "Strategy Coach",
-			description = "Always shows the next thing to do with the simulator's best solo strategy: mine a boulder, check a vent, fix or cap a chamber, take a rock, leave or teleport",
-			position = 8,
-			section = display
-	)
-	default boolean showGuide()
-	{
-		return false;
-	}
-	@ConfigItem(
 			keyName = "showBoulderHealth",
 			name = "Show Boulder Health",
 			description = "Displays the boulder's remaining HP above the boulder (estimated for teammates' mining in a team)",
@@ -141,12 +156,43 @@ public interface UltimateVolcanicMineConfig extends Config
 	{
 		return false;
 	}
+
+	@ConfigSection(
+			name = "Strategy Coach",
+			description = "Step-by-step guidance from the simulator's best strategy - solo, or either role of the duo strategy",
+			position = 1,
+			closedByDefault = false
+	)
+	String strategyCoach = "strategyCoach";
+	@ConfigItem(
+			keyName = "showGuide",
+			name = "Show Coach",
+			description = "Always shows the next thing to do: mine a boulder, check a vent, fix or cap a chamber, take a rock, leave or teleport",
+			position = 0,
+			section = strategyCoach
+	)
+	default boolean showGuide()
+	{
+		return false;
+	}
+	@ConfigItem(
+			keyName = "coachTeam",
+			name = "Team & Role",
+			description = "Solo, or a duo and which role you play. Duo: West comes down the West stairs, takes the A rock, checks A (fixing it if it's heading away) and B, and mines B1-B3 from the west. "
+				+ "Duo: East comes down the East stairs, mines B1-B3 from the east and does the C/B check run around 5:00. Each player picks their own role; a solo game is always coached solo",
+			position = 1,
+			section = strategyCoach
+	)
+	default CoachTeam coachTeam()
+	{
+		return CoachTeam.SOLO;
+	}
 	@ConfigItem(
 			keyName = "coachHighlight",
-			name = "Coach Highlights",
-			description = "Highlights in the mine the boulder, vent, chamber, rock or staircase the coach's next step is about",
-			position = 10,
-			section = display
+			name = "Highlights",
+			description = "Highlights in the mine the boulder, vent, chamber, rock or staircase the coach's step is about",
+			position = 2,
+			section = strategyCoach
 	)
 	default boolean coachHighlight()
 	{
@@ -154,10 +200,10 @@ public interface UltimateVolcanicMineConfig extends Config
 	}
 	@ConfigItem(
 			keyName = "coachPath",
-			name = "Coach Path",
+			name = "Route Tiles",
 			description = "Draws the route for the coach's step as tiles (green) and the next step's (light orange); lava tiles, where you build a platform, are stronger",
-			position = 12,
-			section = display
+			position = 3,
+			section = strategyCoach
 	)
 	default boolean coachPath()
 	{
@@ -165,20 +211,64 @@ public interface UltimateVolcanicMineConfig extends Config
 	}
 	@ConfigItem(
 			keyName = "coachChat",
-			name = "Coach Chat",
+			name = "Steps in Chat",
 			description = "Says each new step from the coach in the game chat",
-			position = 11,
-			section = display
+			position = 4,
+			section = strategyCoach
 	)
 	default boolean coachChat()
 	{
 		return true;
 	}
+	@ConfigItem(
+			keyName = "guideConsoleOutput",
+			name = "Decisions in Chat",
+			description = "Print the coach's decisions (and the chances behind them) to the game chat and console",
+			position = 5,
+			section = strategyCoach
+	)
+	default boolean guideConsoleOutput()
+	{
+		return false;
+	}
+	@ConfigItem(
+			keyName = "coachTrace",
+			name = "Record Games",
+			description = "Writes each game to .runelite/ultimate-volcanic-mine/coach/<time>/trace.jsonl: every tick, XP drop, point, click and coach decision with its inputs (for volcanicMine/verify_coach_trace.py)",
+			position = 6,
+			section = strategyCoach
+	)
+	default boolean coachTrace()
+	{
+		return true;
+	}
+	@ConfigItem(
+			keyName = "coachScreenshots",
+			name = "Screenshot Each Step",
+			description = "Saves a screenshot (with the coach's panel and highlight) in the game's folder each time the coach shows a new step",
+			position = 7,
+			section = strategyCoach
+	)
+	default boolean coachScreenshots()
+	{
+		return true;
+	}
+	@ConfigItem(
+			keyName = "coachDebug",
+			name = "Debug View",
+			description = "Shows the coach's internal state, what the highlight found, and labels every vent, chamber, rock and staircase the coach knows about",
+			position = 8,
+			section = strategyCoach
+	)
+	default boolean coachDebug()
+	{
+		return false;
+	}
 
 	@ConfigSection(
 			name = "Timing",
 			description = "Options on how to display timed objects",
-			position = 1,
+			position = 2,
 			closedByDefault = false
 	)
 	String timing = "timing";
@@ -242,7 +332,7 @@ public interface UltimateVolcanicMineConfig extends Config
 	@ConfigSection(
 			name = "Notifications",
 			description = "All the options for how you want to customize your notifications",
-			position = 2,
+			position = 3,
 			closedByDefault = false
 	)
 	String notifications = "notifications";
@@ -375,7 +465,7 @@ public interface UltimateVolcanicMineConfig extends Config
 	@ConfigSection(
 			name = "Predicted Pre Reset Fix",
 			description = "Options for customizing your predicted vent fix",
-			position = 3,
+			position = 4,
 			closedByDefault = false
 	)
 	String preresetfix = "predicted pre reset fix";
@@ -452,7 +542,7 @@ public interface UltimateVolcanicMineConfig extends Config
 	@ConfigSection(
 			name = "Pickaxe Protection",
 			description = "Options for customizing your predicted vent fix",
-			position = 4,
+			position = 5,
 			closedByDefault = true
 	)
 	String pickaxeprotection = "pickaxe protection";
@@ -524,7 +614,7 @@ public interface UltimateVolcanicMineConfig extends Config
 	@ConfigSection(
 			name = "Team Size Manager",
 			description = "Notifications for any unexpected team size changes",
-			position = 5,
+			position = 6,
 			closedByDefault = true
 	)
 	String teamSize = "team size";
@@ -569,21 +659,10 @@ public interface UltimateVolcanicMineConfig extends Config
 	@ConfigSection(
 			name = "Game chat output",
 			description = "Options for diagnostic text printed to the game chat and console",
-			position = 6,
+			position = 7,
 			closedByDefault = true
 	)
 	String gameChatOutput = "gameChatOutput";
-	@ConfigItem(
-			keyName = "guideConsoleOutput",
-			name = "Coach Decisions",
-			description = "Print the coach's decisions (and the chances behind them) to the game chat and console",
-			position = 0,
-			section = gameChatOutput
-	)
-	default boolean guideConsoleOutput()
-	{
-		return false;
-	}
 	@ConfigItem(
 			keyName = "mineStatusPredictionConsoleOutput",
 			name = "Mine Status Predictions",
@@ -607,44 +686,4 @@ public interface UltimateVolcanicMineConfig extends Config
 		return false;
 	}
 
-	@ConfigSection(
-			name = "Coach debugging",
-			description = "Records games so the coach can be checked against the simulator (decisions, XP, walking times) and its display reviewed",
-			position = 7,
-			closedByDefault = true
-	)
-	String coachDebugging = "coachDebugging";
-	@ConfigItem(
-			keyName = "coachTrace",
-			name = "Record Games",
-			description = "Writes each game to .runelite/ultimate-volcanic-mine/coach/<time>/trace.jsonl: every tick, XP drop, point, click and coach decision with its inputs (for volcanicMine/verify_coach_trace.py)",
-			position = 0,
-			section = coachDebugging
-	)
-	default boolean coachTrace()
-	{
-		return true;
-	}
-	@ConfigItem(
-			keyName = "coachScreenshots",
-			name = "Screenshot Each Step",
-			description = "Saves a screenshot (with the coach's panel and highlight) in the game's folder each time the coach shows a new step",
-			position = 1,
-			section = coachDebugging
-	)
-	default boolean coachScreenshots()
-	{
-		return true;
-	}
-	@ConfigItem(
-			keyName = "coachDebug",
-			name = "Debug View",
-			description = "Shows the coach's internal state, what the highlight found, and labels every vent, chamber, rock and staircase the coach knows about",
-			position = 2,
-			section = coachDebugging
-	)
-	default boolean coachDebug()
-	{
-		return false;
-	}
 }

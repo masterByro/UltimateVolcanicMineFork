@@ -118,7 +118,7 @@ public class CoachHighlightOverlay extends Overlay
 			return null;
 		}
 		TileObject object = shown.action == CoachAction.START && client.getLocalPlayer() != null
-			? layout.lobbyWestStairs(client.getLocalPlayer().getWorldLocation().getPlane())
+			? layout.lobbyStairs(client.getLocalPlayer().getWorldLocation().getPlane(), shown.spot != MineLayout.Spot.STAIRS_EAST)
 			: layout.find(shown.spot);
 		if (object == null)
 		{
