@@ -81,6 +81,8 @@ final class StrategyCoach implements Coach
 		String from;
 		String nextPlace;
 		final boolean urgent;
+		/** In the lobby before the game starts (shown orange: not yet). */
+		boolean beforeStart;
 
 		Instruction(CoachAction action, MineLayout.Spot spot, String text, String detail, boolean urgent)
 		{
@@ -790,7 +792,10 @@ final class StrategyCoach implements Coach
 	private void afterB4(Observation o)
 	{
 		b4Done = o.now;
-		if (o.rocksInHand <= 0)
+		// The rock is only taken now for caps. A fix that blocks a chamber sends you for that chamber's
+		// own rock once it's decided (the piles are always there), so it's never taken just in case.
+		boolean rockUseful = o.capsMade < HalfTwoPlanner.MAX_CAPS;
+		if (o.rocksInHand <= 0 && rockUseful)
 		{
 			tasks.add(new RockTask(1, "for the B chamber"));
 		}
@@ -850,13 +855,19 @@ final class StrategyCoach implements Coach
 			{
 				out = new ChamberTask(2, false, null).instruction(o).text;
 			}
-			else if (HalfTwoPlanner.skipChecksForB5(p, o.now, b4Done, false))
-			{
-				out = "Mine boulder 5";
-			}
 			else
 			{
-				out = "Check the C vent";
+				switch (HalfTwoPlanner.ventChecksBeforeB5(p, o.now, b4Done, false))
+				{
+					case NONE:
+						out = "Mine boulder 5";
+						break;
+					case B_ONLY:
+						out = "Check the B vent";
+						break;
+					default:
+						out = "Check the C vent";
+				}
 			}
 		}
 		atChamberPreview = out;
@@ -903,17 +914,21 @@ final class StrategyCoach implements Coach
 		{
 			queued += t instanceof ChamberTask && ((ChamberTask) t).cap ? HalfTwoPlanner.CAP : 0;
 		}
-		boolean straightToB5 = p != null && HalfTwoPlanner.skipChecksForB5(p, o.now + queued * TICK, b4Done, fixC4);
-		trace("skip_checks", p, o.now, "b4Done", b4Done, "cFixed", fixC4, "result", straightToB5);
-		if (straightToB5)
+		HalfTwoPlanner.VentChecks checks = p == null ? HalfTwoPlanner.VentChecks.C_AND_B
+			: HalfTwoPlanner.ventChecksBeforeB5(p, o.now + queued * TICK, b4Done, fixC4);
+		trace("skip_checks", p, o.now, "b4Done", b4Done, "cFixed", fixC4, "result", checks == HalfTwoPlanner.VentChecks.NONE);
+		if (checks == HalfTwoPlanner.VentChecks.NONE)
 		{
 			note(o, "Short of time: straight to B5 (with the vent checks B5 couldn't be finished)");
 			headedToB5 = true;
 			return next;
 		}
-		CheckTask checkC = new CheckTask(2, "then the B vent");
-		checkC.exitSeconds = HalfTwoPlanner.EXIT_C_VENT_LEG;
-		next.add(checkC);
+		if (checks == HalfTwoPlanner.VentChecks.C_AND_B)
+		{
+			CheckTask checkC = new CheckTask(2, "then the B vent");
+			checkC.exitSeconds = HalfTwoPlanner.EXIT_C_VENT_LEG;
+			next.add(checkC);
+		}
 		CheckTask checkB = new CheckTask(1, "decides the fix before B5");
 		checkB.exitSeconds = HalfTwoPlanner.EXIT_B_VENT_LEG;
 		next.add(checkB);

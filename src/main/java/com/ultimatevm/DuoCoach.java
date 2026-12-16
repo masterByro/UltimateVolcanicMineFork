@@ -18,7 +18,7 @@ final class DuoCoach implements Coach
 	private static final int U = VentRules.UNKNOWN;
 	/** How long the partner's check or flip may be late before it's taken as skipped. */
 	static final double PARTNER_PATIENCE = 20.0;
-	// Your own fix not made this long after it was due: you didn't go, and the coach plans afresh.
+	// Your own fix (or cap) not made this long after it was due: you didn't go, and the coach plans afresh.
 	static final double OWN_FIX_PATIENCE = 30.0;
 	private static final String[] VENT = {"A", "B", "C"};
 
@@ -114,6 +114,10 @@ final class DuoCoach implements Coach
 			lastPlace = null;
 			teleportOut[0] = null;
 			teleportOut[1] = null;
+			fixRockPile = -1;
+			rockAfterPile = -1;
+			rockTrip = null;
+			rockTripWanted = false;
 		}
 		synchronized (lock)
 		{
@@ -271,6 +275,8 @@ final class DuoCoach implements Coach
 		{
 			world = new PluginWorld();
 			engine = new DuoEngine(world);
+			simulatorSettings(engine);
+			engine.guideRules = true;
 			engine.t = o.now;
 			engine.start();
 			lastPlace = west ? "start" : "E stair";
@@ -302,6 +308,19 @@ final class DuoCoach implements Coach
 			{
 				engine.leave(mine);
 			}
+		}
+		// Your unblocking fix with a rock to take after it is done: take the rock now.
+		if (fixRockPile >= 0 && ((o.chamberStatus >> fixRockPile) & 1) == 0)
+		{
+			rockAfterPile = fixRockPile;
+			rockAfterDetail = "for the caps later";
+			rockAfterHad = o.rocksInHand;
+			rockAfterUntil = o.now + ROCK_AFTER_FIX_SECONDS;
+		}
+		trackRockTrip(mine, o);
+		if (rockAfterPile >= 0 && (o.rocksInHand > rockAfterHad || o.now > rockAfterUntil))
+		{
+			rockAfterPile = -1;
 		}
 		if (update)
 		{
@@ -387,7 +406,7 @@ final class DuoCoach implements Coach
 			}
 			if (p == local)
 			{
-				return "fix".equals(why) && patience(flipSince, vent, OWN_FIX_PATIENCE);
+				return patience(flipSince, vent, OWN_FIX_PATIENCE);
 			}
 			return patience(flipSince, vent, PARTNER_PATIENCE);
 		}
@@ -454,9 +473,19 @@ final class DuoCoach implements Coach
 		}
 	}
 
+	// Unblocking a chamber on a fix with its rock pile up: take the rock there for the caps later (the
+	// engine counts it taken). fixRockPile: your fix step coming up has one; rockAfterPile: done, take it.
+	private int fixRockPile = -1;
+	private int rockAfterPile = -1;
+	private int rockAfterHad;
+	private double rockAfterUntil;
+	private String rockAfterDetail = "for the caps later";
+	static final double ROCK_AFTER_FIX_SECONDS = 15.0;
+
 	private StrategyCoach.Instruction instruction(StrategyCoach.Observation o)
 	{
 		DuoEngine.Player me = world.local;
+		fixRockPile = -1;
 		DuoEngine.Player partner = engine.players[1 - me.pid];
 		List<Entry> plan = entries(me, o);
 		if (plan.isEmpty())
@@ -489,6 +518,79 @@ final class DuoCoach implements Coach
 		return i;
 	}
 
+	// Your C/B check run (East, around 5:00): coming back past the B pile, take a rock for the caps
+	// after B4. rockTrip: the trip it's for; rockTripTaken: B rocks you'd taken when it set off.
+	private DuoEngine.Trip rockTrip;
+	private int rockTripTaken;
+	private boolean rockTripWanted;
+
+	private boolean rockOnWayBack(DuoEngine.Player p, StrategyCoach.Observation o)
+	{
+		DuoEngine.Trip tr = p.trip;
+		boolean want = tr != null && !tr.cap && tr == rockTrip && tr.stops != null && tr.stops.contains("Bv")
+			&& tr.endNode != null && (tr.endNode.equals("B4") || tr.endNode.equals("B5"))
+			&& engine.t < DuoEngine.CAP_CUTOFF && o.rocksTaken != null && o.rocksTaken[1] == rockTripTaken
+			&& p.rocks < engine.rocksNeeded(p) && engine.rockReady(1) <= engine.t + 5 * DuoEngine.TICK;
+		rockTripWanted = want;
+		return want;
+	}
+
+	/** Each update: a new trip of yours starts the count; one that ended with the rock still wanted keeps it up a little. */
+	private void trackRockTrip(DuoEngine.Player mine, StrategyCoach.Observation o)
+	{
+		if (mine.trip != rockTrip)
+		{
+			if (rockTrip != null && rockTripWanted && rockAfterPile < 0 && o.rocksTaken != null && o.rocksTaken[1] == rockTripTaken)
+			{
+				rockAfterPile = 1;
+				rockAfterDetail = "on the way back, for the caps after B4";
+				rockAfterHad = o.rocksInHand;
+				rockAfterUntil = o.now + ROCK_AFTER_FIX_SECONDS;
+			}
+			rockTrip = mine.trip;
+			rockTripTaken = o.rocksTaken == null ? 0 : o.rocksTaken[1];
+			rockTripWanted = false;
+		}
+	}
+
+	private static boolean isLastCap(DuoEngine.Player p, DuoEngine.Step st)
+	{
+		boolean after = false;
+		for (DuoEngine.Step x : p.steps)
+		{
+			if (x == st)
+			{
+				after = true;
+			}
+			else if (after && x.is("cap"))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * The simulator settings the guide plays: the user's tested duo version (simulator notes,
+	 * 28 Nov 2026) - West fixes and caps during B4, East caps nothing at B4 and takes up to 3 B rocks
+	 * for the B5 roll-in. DuoEngineReplayTest checks these against the simulator run the same way.
+	 */
+	static void simulatorSettings(DuoEngine engine)
+	{
+		engine.b4Split = true;
+		engine.b4SplitStrict = true;
+		engine.rollHoard = 3;
+		engine.fixersB4West = true;
+	}
+
+	private Entry takeRock(int pile, String detail)
+	{
+		String name = String.valueOf((char) ('A' + pile));
+		Entry e = new Entry(CoachAction.TAKE_ROCK, MineLayout.Spot.rock(pile), "Take a rock from the " + name + " pile", place(name + "r"));
+		e.detail = detail;
+		return e;
+	}
+
 	private static String lower(String s)
 	{
 		return s.isEmpty() ? s : Character.toLowerCase(s.charAt(0)) + s.substring(1);
@@ -503,6 +605,10 @@ final class DuoCoach implements Coach
 			return out;
 		}
 		boolean north = engine.boulder >= 3;
+		if (p == world.local && rockAfterPile >= 0 && !p.exiting)
+		{
+			out.add(takeRock(rockAfterPile, rockAfterDetail));
+		}
 		if (p.exiting)
 		{
 			out.add(engine.teleported && engine.t < DuoEngine.RESET_TIME || teleportOut(p)
@@ -534,6 +640,16 @@ final class DuoCoach implements Coach
 						out.add(new Entry(CoachAction.FIX_CHAMBER, MineLayout.Spot.chamber(v),
 							"Fix the " + st.s + " chamber", place(st.s + "ch")));
 						out.get(out.size() - 1).detail = st.target ? "block it" : "unblock it";
+						if (!st.target && engine.t < DuoEngine.CAP_CUTOFF && engine.rockReady(v) <= st.t + 1e-9
+							&& p.rocks < engine.rocksNeeded(p) + 1)
+						{
+							out.get(out.size() - 1).detail = "unblock it, then take a rock from the " + st.s + " pile";
+							out.add(takeRock(v, "for the caps later"));
+							if (p == world.local && fixRockPile < 0)
+							{
+								fixRockPile = v;
+							}
+						}
 					}
 					else
 					{
@@ -543,19 +659,25 @@ final class DuoCoach implements Coach
 					}
 					break;
 				case "mine":
+					if (p == world.local && rockOnWayBack(p, o))
+					{
+						out.add(takeRock(1, "on the way back, for the caps after B4"));
+					}
 					out.add(mine(p, node.matches("B[1-5]e?") ? node : engine.bnode(p), o));
 					return out;
 				case "rock":
 				{
-					int v = DuoEngine.vi(st.s);
-					out.add(new Entry(CoachAction.TAKE_ROCK, MineLayout.Spot.rock(v), "Take a rock from the " + st.s + " pile",
-						place(st.s + "r")));
+					out.add(takeRock(DuoEngine.vi(st.s), null));
 					break;
 				}
 				case "cap":
 				case "capdone":
 				{
 					boolean block = st.is("capdone") ? st.target : chamberB == 0;
+					if (st.is("cap") && isLastCap(p, st) && engine.capFlipHurts(st.s, block))
+					{
+						break; // left out: it would undo a good chamber state
+					}
 					Entry c = new Entry(CoachAction.CAP_CHAMBER, MineLayout.Spot.CHAMBER_B,
 						(block ? "Block" : "Unblock") + " the B chamber", "B chamber");
 					c.detail = "a cap (" + Math.min(DuoEngine.MAX_PAID_CAPS, p.caps + 1) + "/6)";
@@ -570,8 +692,11 @@ final class DuoCoach implements Coach
 					{
 						break; // nothing for you to do at the chamber: on to the exit
 					}
-					Entry c = new Entry(CoachAction.CAP_CHAMBER, MineLayout.Spot.CHAMBER_B, "Cap the B chamber", "B chamber");
-					c.detail = "end caps (" + p.caps + "/6 so far)";
+					// No rock and the chamber open: blocking it is your partner's; you unblock after.
+					boolean waitForBlock = p.rocks == 0 && ((o.chamberStatus >> 1) & 1) == 0;
+					Entry c = new Entry(CoachAction.CAP_CHAMBER, MineLayout.Spot.CHAMBER_B,
+						waitForBlock ? "Unblock the B chamber once it's blocked" : "Cap the B chamber", "B chamber");
+					c.detail = "end caps (" + p.caps + "/6 so far)" + (waitForBlock ? "; " + role(other.pid) + " blocks it" : "");
 					out.add(c);
 					break;
 				}

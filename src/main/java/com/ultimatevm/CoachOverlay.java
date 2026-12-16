@@ -47,6 +47,7 @@ public class CoachOverlay extends Overlay
 		switch (instruction.action)
 		{
 			case START:
+				return instruction.beforeStart ? FIX_COLOR : MINE_COLOR; // orange: wait; green: go down now
 			case MINE_BOULDER:
 				return MINE_COLOR;
 			case CHECK_VENT:

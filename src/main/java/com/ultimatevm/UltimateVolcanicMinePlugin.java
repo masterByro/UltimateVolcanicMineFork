@@ -427,9 +427,10 @@ public class UltimateVolcanicMinePlugin extends Plugin
 			// Waiting in the lobby: say which staircase to go down.
 			if (coach != null && client.getVarbitValue(VARBIT_GAME_STATE) == VM_GAME_STATE_IN_LOBBY)
 			{
-				UltimateVolcanicMineConfig.CoachTeam team = config.coachTeam();
-				showCoach(team.isDuo() ? DuoCoach.lobbyInstruction(team == UltimateVolcanicMineConfig.CoachTeam.DUO_WEST)
-					: StrategyCoach.soloLobbyInstruction());
+				StrategyCoach.Instruction lobby = lobbyInstruction(config.coachTeam().isDuo()
+					? (config.coachTeam() == UltimateVolcanicMineConfig.CoachTeam.DUO_WEST ? "duo-west" : "duo-east") : "solo");
+				lobby.beforeStart = true;
+				showCoach(lobby);
 			}
 			return;
 		}
@@ -898,8 +899,38 @@ public class UltimateVolcanicMinePlugin extends Plugin
 	// The staircase picked for this walk out (null until "leave" is shown; reset when it isn't).
 	private Boolean exitWest;
 
+	/** The lobby's step for a coach kind: which staircase to go down. */
+	private static StrategyCoach.Instruction lobbyInstruction(String kind)
+	{
+		return kind.startsWith("duo") ? DuoCoach.lobbyInstruction(kind.equals("duo-west")) : StrategyCoach.soloLobbyInstruction();
+	}
+
+	/** You've been down in the mine this game (back upstairs after that means you've left). */
+	private boolean beenDown;
+
+	/** Still upstairs in the lobby (its staircases are on your floor). */
+	private boolean inLobby()
+	{
+		return client.getLocalPlayer() != null && mineLayout.lobbyStairs(client.getLocalPlayer().getWorldLocation().getPlane(), true) != null;
+	}
+
 	private void showCoach(StrategyCoach.Instruction instruction)
 	{
+		boolean upstairs = inLobby();
+		if (hasGameStarted() && !upstairs)
+		{
+			beenDown = true;
+		}
+		if (instruction != null && upstairs && beenDown)
+		{
+			// Back upstairs after going down: you've left the mine, there's nothing more to do.
+			instruction = null;
+		}
+		else if (instruction != null && hasGameStarted() && coach != null && upstairs)
+		{
+			// The game has started and you're still upstairs: go down now (green).
+			instruction = lobbyInstruction(coach.kind());
+		}
 		if (instruction == null || instruction.action != CoachAction.LEAVE)
 		{
 			exitWest = null;
@@ -1543,6 +1574,7 @@ public class UltimateVolcanicMinePlugin extends Plugin
 		gameStartMiningXp = -1;
 		coach.reset();
 		coachPicked = false;
+		beenDown = false;
 		java.util.Arrays.fill(rocksTakenByPile, 0);
 		lastObservation = null;
 		lastCoachText = null;

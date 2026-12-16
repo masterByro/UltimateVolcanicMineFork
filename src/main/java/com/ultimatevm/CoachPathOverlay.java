@@ -96,15 +96,15 @@ public class CoachPathOverlay extends Overlay
 			}
 			nextRoute = paths.route(shown.place, shown.nextPlace, dx, dy);
 		}
-		// Mining the boulder: you're there (maybe from another side than the route ends) - no route.
-		if (shown.action == CoachAction.MINE_BOULDER && client.getLocalPlayer() != null
-			&& VolcanicMineMiningAnimation.VOLCANIC_MINE_ANIMATIONS.contains(client.getLocalPlayer().getAnimation()))
-		{
-			return null;
-		}
+		// Mining the boulder: you're there (maybe from another side than the route ends) - no green route.
+		boolean mining = shown.action == CoachAction.MINE_BOULDER && client.getLocalPlayer() != null
+			&& VolcanicMineMiningAnimation.VOLCANIC_MINE_ANIMATIONS.contains(client.getLocalPlayer().getAnimation());
 		// The next step's route under the current one; of the current one, only what's still ahead.
 		drawRoute(graphics, origin, nextRoute, NEXT, 15, 28, 110, 0);
-		drawRoute(graphics, origin, currentRoute, CURRENT, 20, 38, 170, aheadOf(currentRoute, origin));
+		if (!mining)
+		{
+			drawRoute(graphics, origin, currentRoute, CURRENT, 20, 38, 170, aheadOf(currentRoute, origin));
+		}
 		return null;
 	}
 
@@ -166,5 +166,37 @@ public class CoachPathOverlay extends Overlay
 			graphics.setColor(edgeColor);
 			graphics.draw(poly);
 		}
+		// A gas hole: the route jumps (more than 3 tiles in one step) - mark where to go in.
+		for (int i = Math.max(0, from); i + 1 < route.length; i++)
+		{
+			int[] a = route[i];
+			int[] b = route[i + 1];
+			if (Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) <= 3)
+			{
+				continue;
+			}
+			LocalPoint local = LocalPoint.fromWorld(client, new WorldPoint(origin.getX() + a[0], origin.getY() + a[1], origin.getPlane()));
+			if (local == null)
+			{
+				continue;
+			}
+			Polygon poly = Perspective.getCanvasTilePoly(client, local);
+			if (poly != null)
+			{
+				graphics.setColor(new Color(color.getRed(), color.getGreen(), color.getBlue(), 90));
+				graphics.fill(poly);
+				graphics.setColor(edgeColor);
+				graphics.setStroke(new BasicStroke(2.5f));
+				graphics.draw(poly);
+				graphics.setStroke(new BasicStroke(1.5f));
+			}
+			net.runelite.api.Point text = Perspective.getCanvasTextLocation(client, graphics, local, GAS_HOLE_LABEL, 0);
+			if (text != null)
+			{
+				net.runelite.client.ui.overlay.OverlayUtil.renderTextLocation(graphics, text, GAS_HOLE_LABEL, edgeColor);
+			}
+		}
 	}
+
+	private static final String GAS_HOLE_LABEL = "Gas hole";
 }

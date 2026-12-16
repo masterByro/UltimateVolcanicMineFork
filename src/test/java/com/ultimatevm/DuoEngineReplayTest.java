@@ -78,11 +78,28 @@ public class DuoEngineReplayTest
 		}
 	}
 
+	/** The simulator's default duo strategy. */
 	@Test
 	public void decisionsMatchTheSimulator() throws Exception
 	{
-		InputStream raw = getClass().getResourceAsStream("duo_snapshots.jsonl.gz");
-		assertTrue("duo_snapshots.jsonl.gz (volcanicMine export_duo_snapshots.py)", raw != null);
+		replay("duo_snapshots.jsonl.gz", e -> { });
+	}
+
+	/**
+	 * The settings the plugin plays (DuoCoach), against the simulator with the same ones:
+	 * export_duo_snapshots.py --set b4_split=True --set b4_split_strict=True --set roll_hoard=3
+	 * --set "fixers_b4='west'" --out .../duo_snapshots_user.jsonl.gz
+	 */
+	@Test
+	public void pluginSettingsMatchTheSimulator() throws Exception
+	{
+		replay("duo_snapshots_user.jsonl.gz", DuoCoach::simulatorSettings);
+	}
+
+	private void replay(String resource, java.util.function.Consumer<DuoEngine> settings) throws Exception
+	{
+		InputStream raw = getClass().getResourceAsStream(resource);
+		assertTrue(resource + " (volcanicMine export_duo_snapshots.py)", raw != null);
 		Map<String, Object[]> cands = new HashMap<>();
 		int records = 0;
 		Map<String, Integer> byFn = new HashMap<>();
@@ -105,6 +122,7 @@ public class DuoEngineReplayTest
 				JsonObject pre = r.getAsJsonObject("pre");
 				SnapshotWorld world = new SnapshotWorld();
 				DuoEngine e = load(pre, world);
+				settings.accept(e);
 				world.predictor = new StrategyPredictor((List<int[]>) c[0], (double[]) c[1], 0, world.stability,
 					(int) Math.floor(e.t) + 1);
 				switch (fn)
@@ -140,7 +158,7 @@ public class DuoEngineReplayTest
 				}
 			}
 		}
-		System.out.println("Duo replay: " + records + " decisions " + byFn + ", " + mismatches.size() + " differ");
+		System.out.println("Duo replay (" + resource + "): " + records + " decisions " + byFn + ", " + mismatches.size() + " differ");
 		for (String m : mismatches.subList(0, Math.min(15, mismatches.size())))
 		{
 			System.out.println("  " + m);
@@ -156,7 +174,6 @@ public class DuoEngineReplayTest
 		world.chambers = s.get("chambers").getAsInt();
 		world.stability = s.get("stability").getAsInt();
 		DuoEngine e = new DuoEngine(world);
-		e.capsToWestBeforeChecks = false; // the simulator's own rule
 		e.t = s.get("t").getAsDouble();
 		e.boulder = s.get("boulder").getAsInt();
 		e.boulderAt = s.get("boulder_at").getAsDouble();

@@ -32,6 +32,7 @@ final class HalfTwoPlanner
 	static final double B_CHAMBER_TO_C_VENT = 18, C_VENT_TO_B_VENT = 13, B_VENT_TO_B5 = 9;
 	// B_CHAMBER_TO_B5: optStrategy.OPT_LEGS lists it twice (25, then 27); Python keeps the later 27.
 	static final double B_VENT_TO_B_CHAMBER = 22, B_CHAMBER_TO_B5 = 27, B_VENT_TO_C_CHAMBER = 43, C_CHAMBER_TO_B5 = 42;
+	static final double B_CHAMBER_TO_B_VENT = 22, C_CHAMBER_TO_B_VENT = 43, C_CHAMBER_TO_B5_DIRECT = 48;
 	static final double B_CHAMBER_TO_C_CHAMBER = 22, C_CHAMBER_TO_B5_AFTER_B = 38, C_CHAMBER_TO_C_VENT = 31;
 	static final double B5_TO_ROCK = 26, CAP = 2.22, BLOCK = 1, UNBLOCK = 3.44, C_ROCK_ROUND_TRIP = 6, VENT_CHECK = 1;
 	static final double B_CHAMBER_TO_E_STAIR = 6, B4_TO_E_STAIR = 6, B5_TO_E_STAIR = 31, CLIMB = 3, LOBBY_EXIT = 20;
@@ -100,7 +101,18 @@ final class HalfTwoPlanner
 	/** Leaving the B chamber after B4: flip B if it's more likely than not heading away from 50. */
 	static boolean flipBAfterB4(StrategyPredictor predictor)
 	{
-		return predictor.pHeadingAway(1) > 0.5;
+		// Coach-only: the simulator flips whenever B is more likely heading away than not; the coach
+		// skips it when the mine is safe to the end without any fix.
+		return predictor.pHeadingAway(1) > 0.5 && fixNeeded(predictor);
+	}
+
+	/** Below this no-fix blow-up chance by the last update, no fix (or rock for one) is worth taking. */
+	static final double NEED_RISK_ANY = 0.01;
+
+	/** Whether the mine could still blow up by the last update with no more fixes. */
+	static boolean fixNeeded(StrategyPredictor predictor)
+	{
+		return predictor.deathRate(LAST_UPDATE) >= NEED_RISK_ANY;
 	}
 
 	/** After B4, fix C on the way to the C vent when confidently heading away and needed. */
@@ -121,19 +133,48 @@ final class HalfTwoPlanner
 		return atChamber + BLOCK * TICK > CAP_CUTOFF;
 	}
 
+	/** The vent checks on the way from the B chamber (or the C chamber) to B5. */
+	enum VentChecks
+	{
+		/** C vent, then B vent, then the fix decision. */
+		C_AND_B,
+		/** B vent only (C would leave too little time), then the fix decision. */
+		B_ONLY,
+		/** Straight to B5. */
+		NONE
+	}
+
 	/**
-	 * Coach-only rule: skip the C and B vent checks and go straight to B5 when, with them, B5 couldn't
-	 * be finished with you out by 10:00 but without them it could, and fewer than 5% of the possible
-	 * vents blow the mine up by the last update (the checks would change nothing worth the finish).
+	 * Coach-only rule (the simulator's "autoC" plus a skip): check C and B when B5 can still be finished
+	 * with you out by 10:00 after both; otherwise just B when that still fits (B is the vent that decides
+	 * the fix and it's nearly on the way); otherwise straight to B5 when that fits and fewer than 5% of
+	 * the possible vents blow the mine up by the last update. If nothing fits, both checks as before.
 	 */
-	static boolean skipChecksForB5(StrategyPredictor predictor, double now, double b4Done, boolean cFixedOnTheWay)
+	static VentChecks ventChecksBeforeB5(StrategyPredictor predictor, double now, double b4Done, boolean cFixedOnTheWay)
+	{
+		double checked = (cFixedOnTheWay ? C_CHAMBER_TO_C_VENT : B_CHAMBER_TO_C_VENT) + VENT_CHECK + C_VENT_TO_B_VENT + VENT_CHECK + B_VENT_TO_B5;
+		double bOnly = (cFixedOnTheWay ? C_CHAMBER_TO_B_VENT : B_CHAMBER_TO_B_VENT) + VENT_CHECK + B_VENT_TO_B5;
+		double direct = cFixedOnTheWay ? C_CHAMBER_TO_B5_DIRECT : B_CHAMBER_TO_B5;
+		if (fitsB5(now, b4Done, checked))
+		{
+			return VentChecks.C_AND_B;
+		}
+		if (fitsB5(now, b4Done, bOnly))
+		{
+			return VentChecks.B_ONLY;
+		}
+		if (fitsB5(now, b4Done, direct) && predictor.deathRate(LAST_UPDATE) < EXIT_RISK)
+		{
+			return VentChecks.NONE;
+		}
+		return VentChecks.C_AND_B;
+	}
+
+	/** Whether, walking this many ticks to B5 from now, B5 is finished with you out by 10:00. */
+	private static boolean fitsB5(double now, double b4Done, double ticksToB5)
 	{
 		double b5Ready = b4Done + B4_TO_B5_ROLL * TICK;
-		double checked = (cFixedOnTheWay ? C_CHAMBER_TO_C_VENT : B_CHAMBER_TO_C_VENT) + VENT_CHECK + C_VENT_TO_B_VENT + VENT_CHECK + B_VENT_TO_B5;
-		double direct = cFixedOnTheWay ? 48 : B_CHAMBER_TO_B5;
-		double outChecked = Math.max(now + checked * TICK, b5Ready) + B5_SECONDS + EXIT_FAR;
-		double outDirect = Math.max(now + direct * TICK, b5Ready) + B5_SECONDS + EXIT_FAR;
-		return outChecked > GAME_END && outDirect <= GAME_END && predictor.deathRate(LAST_UPDATE) < EXIT_RISK;
+		return Math.max(now + ticksToB5 * TICK, b5Ready) + B5_SECONDS + EXIT_FAR <= GAME_END;
 	}
 
 	/**

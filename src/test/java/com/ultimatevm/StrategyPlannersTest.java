@@ -1,5 +1,6 @@
 package com.ultimatevm;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -100,14 +101,27 @@ public class StrategyPlannersTest
 	}
 
 	@Test
-	public void shortOfTimeAfterB4GoesStraightToB5()
+	public void shortOfTimeAfterB4ChecksOnlyBThenGoesStraightToB5()
 	{
-		// B4 done at 2:43 left (437 s), the mine safe: the vent checks would leave B5 unfinished.
+		// B4 done at 2:43 left (437 s), the mine safe: both vent checks would leave B5 unfinished, the B
+		// check alone wouldn't.
 		StrategyPredictor safe = predictor(2, 100, 440, new int[]{50, 50, 50});
-		assertTrue(HalfTwoPlanner.skipChecksForB5(safe, 440, 437, false));
-		// With time to spare (B4 done at 6:10 left), the checks are made as usual.
+		assertEquals(HalfTwoPlanner.VentChecks.B_ONLY, HalfTwoPlanner.ventChecksBeforeB5(safe, 440, 437, false));
+		// With time to spare (B4 done at 6:10 left), both checks are made as usual.
 		StrategyPredictor early = predictor(2, 100, 233, new int[]{50, 50, 50});
-		assertTrue(!HalfTwoPlanner.skipChecksForB5(early, 233, 230, false));
+		assertEquals(HalfTwoPlanner.VentChecks.C_AND_B, HalfTwoPlanner.ventChecksBeforeB5(early, 233, 230, false));
+		// As time runs short: C and B, then B only (once C no longer fits), then straight to B5.
+		List<HalfTwoPlanner.VentChecks> seen = new ArrayList<>();
+		// (Once even B5 alone can't be finished, it falls back to both checks as before: not tested here.)
+		for (double now = 380; now <= 450 && !seen.contains(HalfTwoPlanner.VentChecks.NONE); now += 0.6)
+		{
+			HalfTwoPlanner.VentChecks c = HalfTwoPlanner.ventChecksBeforeB5(safe, now, now - 3, false);
+			if (seen.isEmpty() || seen.get(seen.size() - 1) != c)
+			{
+				seen.add(c);
+			}
+		}
+		assertEquals(Arrays.asList(HalfTwoPlanner.VentChecks.C_AND_B, HalfTwoPlanner.VentChecks.B_ONLY, HalfTwoPlanner.VentChecks.NONE), seen);
 	}
 
 	@Test

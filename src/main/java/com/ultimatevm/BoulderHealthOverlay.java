@@ -62,6 +62,8 @@ public class BoulderHealthOverlay extends Overlay
 	// Your own pickaxe, from the last mining animation seen (crystal speed until then).
 	private int ownMiningAnimation = 8347;
 	private int currentBoulderNumber = 1;
+	/** Boulder 5 has broken: nothing left to mine this game (no health shown until the next one). */
+	private boolean allBroken;
 	private boolean boulderMoving;
 
 	@Inject
@@ -235,6 +237,10 @@ public class BoulderHealthOverlay extends Overlay
 			return false;
 		}
 
+		if (brokenStageOf(npcId) == 5)
+		{
+			allBroken = true;
+		}
 		if (currentBoulderNumber < 5)
 		{
 			++currentBoulderNumber;
@@ -278,6 +284,7 @@ public class BoulderHealthOverlay extends Overlay
 		teammatePickaxes.clear();
 		ownMiningAnimation = 8347;
 		currentBoulderNumber = 1;
+		allBroken = false;
 	}
 
 	void reset()
@@ -311,7 +318,7 @@ public class BoulderHealthOverlay extends Overlay
 	@Override
 	public Dimension render(Graphics2D graphics)
 	{
-		if (!config.showBoulderHealth() || boulderLocalLocation == null || currentBoulderNumber > 5)
+		if (!config.showBoulderHealth() || boulderLocalLocation == null || allBroken)
 		{
 			return null;
 		}
@@ -333,7 +340,7 @@ public class BoulderHealthOverlay extends Overlay
 
 	private void trackActiveBoulderFromNpc(NPC npc)
 	{
-		if (!isMineableBoulderNpc(npc))
+		if (allBroken || !isMineableBoulderNpc(npc))
 		{
 			return;
 		}
@@ -345,7 +352,7 @@ public class BoulderHealthOverlay extends Overlay
 
 	private void ensureActiveBoulderTracked()
 	{
-		if (getBoulderLocalLocation() != null)
+		if (allBroken || getBoulderLocalLocation() != null)
 		{
 			return;
 		}

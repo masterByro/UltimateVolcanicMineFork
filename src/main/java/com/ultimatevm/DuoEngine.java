@@ -55,6 +55,7 @@ final class DuoEngine
 	static final double H2_SECONDS = 150.0;
 	static final int H2_WINDOW = 60;
 	static final double LEAVE_MARGIN = 0.6;
+	static final double FIX_UNPAID_PENALTY = 5.0; // fix_unpaid_penalty
 	static final double TRIP_WEIGHT = 0.9;
 	static final double START_ROCK_TICKS = 4.0;
 	static final int ROLL_PAIR_LEFT = 2;
@@ -251,11 +252,20 @@ final class DuoEngine
 	int boulder;
 	double boulderAt;
 	final Set<String> checked = new HashSet<>();
+	// The simulator's strategy switches (duoStrategy.Strategy) that differ from its defaults in the
+	// plugin. DuoCoach sets the user's tested version (notes, 28 Nov): b4_split + b4_split_strict,
+	// roll_hoard 3, fixers_b4 "west" - West fixes and caps during B4, East caps nothing at B4 and takes
+	// up to 3 B rocks for cap pairs in the B5 roll-in.
+	boolean b4Split = false;
+	boolean b4SplitStrict = false;
+	int rollHoard = 2;
+	boolean fixersB4West = false;
 	/**
-	 * The East player (who checks C and B around 5:00) leaves the B4 cap pair to West while those
-	 * checks are still to do. Off to match the simulator, which gives the pair to whoever has fewer caps.
+	 * Guide-only steps the simulator doesn't model (off in the simulator replay): West takes the B rock
+	 * on the way from B3 to B4, and a cap pair leaves out a last flip that would leave the vent heading
+	 * away from 50.
 	 */
-	boolean capsToWestBeforeChecks = true;
+	boolean guideRules = false;
 	final double[] rockReady = new double[3];
 	final Map<String, Integer> capOwner = new HashMap<>();
 	double chamberFreeAt;
@@ -656,6 +666,18 @@ final class DuoEngine
 				p.steps = s;
 				continue;
 			}
+			if (guideRules && nxt.equals("B4") && p == runner && p.rocks == 0 && p.caps <= MAX_PAID_CAPS - 2
+				&& rockReady(1) <= t + (data.leg(p.node, "Br", boulder) + 2) * TICK + 1e-9)
+			{
+				// West caps during B4: B3 -> B rock (take it, the pile is on the way) -> B4.
+				List<Step> s = new ArrayList<>();
+				s.add(Step.of("go", "Br"));
+				s.add(Step.of("rock", "B"));
+				s.add(Step.of("go", "B4"));
+				s.add(new Step("mine"));
+				p.steps = s;
+				continue;
+			}
 			List<Step> s = new ArrayList<>();
 			s.add(Step.of("go", nxt));
 			s.add(new Step("mine"));
@@ -1005,6 +1027,10 @@ final class DuoEngine
 					}
 					capOwner.put(st.s, p.pid);
 					boolean blocked = (world.chambers() & bit(st.s)) != 0;
+					if (lastCap(p) && capFlipHurts(st.s, !blocked))
+					{
+						break;
+					}
 					if (!blocked && p.rocks == 0)
 					{
 						break;
@@ -1323,7 +1349,7 @@ final class DuoEngine
 		List<Player> avail = new ArrayList<>();
 		for (Player p : new Player[]{runner, players[EAST]})
 		{
-			if (p.mining && p.active() && p.trip == null)
+			if (p.mining && p.active() && p.trip == null && !(fixersB4West && boulder == 3 && !imminent && p.side != 'w'))
 			{
 				avail.add(p);
 			}
@@ -1370,12 +1396,13 @@ final class DuoEngine
 			}
 			double noneCost = cost(cache, extra, extraTicks, priceH2);
 			Chosen best = null;
+			double bestRank = 0;
 			Set<String> spots = new LinkedHashSet<>();
 			for (Player q : free)
 			{
 				spots.add(bnode(q));
 			}
-			List<Player> who = spots.size() > 1 ? free : free.subList(0, 1);
+			List<Player> who = spots.size() > 1 || FIX_UNPAID_PENALTY > 0 ? free : free.subList(0, 1);
 			for (Player p : who)
 			{
 				for (Option o : options(optsAt, bnode(p), pend))
@@ -1393,9 +1420,12 @@ final class DuoEngine
 					List<Act> all = new ArrayList<>(extra);
 					all.addAll(o.acts);
 					double c = cost(cache, all, extraTicks + o.trip.end, priceH2);
-					if (c < noneCost - 1e-9 && (best == null || c < best.cost))
+					// Fixes count as caps: a player with paid caps left goes before one already at 6.
+					double rank = c + (p.caps >= MAX_PAID_CAPS ? FIX_UNPAID_PENALTY : 0.0);
+					if (c < noneCost - 1e-9 && (best == null || rank < bestRank))
 					{
 						best = new Chosen(p, o, c);
+						bestRank = rank;
 					}
 				}
 			}
@@ -1675,20 +1705,29 @@ final class DuoEngine
 		boolean waiting = t < boulderAt;
 		for (Player p : players)
 		{
-			// (While B4 rolls in, East's C/B check run doesn't stop West capping.)
-			if (p.trip != null && !(capsToWestBeforeChecks && waiting && !p.trip.cap && p == cPrePlayer()))
+			if (p.trip != null)
 			{
 				return;
 			}
 		}
 		List<Player> cands = new ArrayList<>();
+		Set<Integer> hoarders = new HashSet<>();
 		for (Player p : players)
 		{
 			if (!p.active() || !p.node.equals("B4"))
 			{
 				continue;
 			}
-			if (p.caps > MAX_PAID_CAPS - 2)
+			if (b4Split && p.side == 'e' && (!waiting || b4SplitStrict))
+			{
+				// b4_split: the east player doesn't pair at B4 - it takes B rocks for the B5 roll-in.
+				if (!pileUp || p.rocks >= Math.min(rollHoard, rocksNeeded(p)))
+				{
+					continue;
+				}
+				hoarders.add(p.pid);
+			}
+			else if (p.caps > MAX_PAID_CAPS - 2)
 			{
 				continue;
 			}
@@ -1713,10 +1752,6 @@ final class DuoEngine
 			{
 				continue; // its C/B check run leaves before the pair would be done
 			}
-			if (capsToWestBeforeChecks && p == cPrePlayer() && other.active() && cbChecksAhead())
-			{
-				continue; // East goes on to check C and B: West caps
-			}
 			cands.add(p);
 		}
 		if (cands.isEmpty())
@@ -1727,12 +1762,24 @@ final class DuoEngine
 		{
 			return; // the mine needs fixing: leave the players free for that
 		}
-		Player p = Collections.min(cands, Comparator.<Player>comparingInt(q -> q.caps + 2 * q.rocks).thenComparingInt(q -> q.pid));
+		Player p = Collections.min(cands, Comparator.<Player>comparingInt(q -> hoarders.contains(q.pid) ? 1 : 0)
+			.thenComparingInt(q -> q.caps + 2 * q.rocks).thenComparingInt(q -> q.pid));
 		p.mining = false;
 		Trip tr = new Trip();
 		tr.cap = true;
 		p.trip = tr;
 		List<Step> s = new ArrayList<>();
+		if (hoarders.contains(p.pid))
+		{
+			s.add(Step.of("go", "Br"));
+			s.add(Step.of("rock", "B"));
+			s.add(Step.of("go", "B4"));
+			s.add(new Step("endcap"));
+			s.add(new Step("mine"));
+			p.steps = s;
+			p.busyUntil = t;
+			return;
+		}
 		if (p.rocks == 0)
 		{
 			s.add(Step.of("go", "Br"));
@@ -1751,13 +1798,43 @@ final class DuoEngine
 
 	// ------------------------------------------------------------ the C/B check run
 
-	/** Who does the C/B check run: the east player. */
-	/** The C and B checks around 5:00 are still to do: the run before it, or C or B unchecked since. */
-	private boolean cbChecksAhead()
+	/** No cap flip queued after the one being done now. */
+	static boolean lastCap(Player p)
 	{
-		return t < RESET_TIME ? cPrecheckDepart() != null : !checked.contains("C") || !checked.contains("B");
+		for (Step x : p.steps)
+		{
+			if (x.is("cap"))
+			{
+				return false;
+			}
+		}
+		return true;
 	}
 
+	/**
+	 * Flipping vent's chamber to blocked (target) would leave it heading away from 50 - below 50 and
+	 * open, or above 50 and blocked - outside the 41-59 range where it barely moves. A cap pair ends
+	 * as the chamber was; when that's the wrong way, its last flip is left out (one cap, a fix too).
+	 */
+	boolean capFlipHurts(String vent, boolean target)
+	{
+		if (!guideRules)
+		{
+			return false;
+		}
+		StrategyPredictor pr = world.predictor();
+		Integer eff = pr == null ? null : pr.knownEffectiveValue(vi(vent));
+		if (eff == null)
+		{
+			return false;
+		}
+		boolean blockedNow = (world.chambers() & bit(vent)) != 0;
+		int raw = blockedNow ? 100 - eff : eff;
+		int after = target ? 100 - raw : raw;
+		return after < 50 && !VentRules.inFreezeRange(raw);
+	}
+
+	/** Who does the C/B check run: the east player. */
 	Player cPrePlayer()
 	{
 		for (Player p : players)
