@@ -50,6 +50,28 @@ final class StrategyCoach implements Coach
 		boolean[] rockAvailable = {true, true, true};
 		/** Rocks this player has taken from each pile (A, B, C) this game. */
 		int[] rocksTaken = new int[3];
+
+		/** The same state again, between ticks: not a stability update (that one was already seen). */
+		Observation repeat()
+		{
+			Observation o = new Observation();
+			o.now = now;
+			o.startSecond = startSecond;
+			o.stability = stability;
+			o.chamberStatus = chamberStatus;
+			o.rawVents = rawVents.clone();
+			o.boulderNumber = boulderNumber;
+			o.atBoulder = atBoulder;
+			o.boulderSecondsRemaining = boulderSecondsRemaining;
+			o.rocksInHand = rocksInHand;
+			o.capsMade = capsMade;
+			o.playerCount = playerCount;
+			o.stabilityUpdate = false;
+			o.predictorVersion = predictorVersion;
+			o.rockAvailable = rockAvailable.clone();
+			o.rocksTaken = rocksTaken.clone();
+			return o;
+		}
 	}
 
 	/** The predictor for the current state, or null while too many vents are still possible. */
@@ -319,6 +341,7 @@ final class StrategyCoach implements Coach
 	private StrategyPredictor cachedPredictor;
 	private Observation cachedFor;
 	private final List<String> log = new ArrayList<>();
+	private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(StrategyCoach.class);
 	private Instruction current;
 	private long leaveKey = Long.MIN_VALUE;
 	private double leaveAt = Double.MAX_VALUE;
@@ -643,10 +666,26 @@ final class StrategyCoach implements Coach
 		while (!work.isEmpty() && work.peekFirst().result.isDone())
 		{
 			PendingWork<?> done = work.pollFirst();
-			if (done.generation == generation && !done.result.isCompletedExceptionally())
+			if (done.result.isCompletedExceptionally())
+			{
+				logFailure(done.result);
+			}
+			else if (done.generation == generation)
 			{
 				done.applyResult();
 			}
+		}
+	}
+
+	private static void logFailure(java.util.concurrent.CompletableFuture<?> failed)
+	{
+		try
+		{
+			failed.join();
+		}
+		catch (RuntimeException e)
+		{
+			LOGGER.warn("UVM Coach: a background decision failed", e.getCause() != null ? e.getCause() : e);
 		}
 	}
 
@@ -656,7 +695,17 @@ final class StrategyCoach implements Coach
 		while (!pending.isEmpty() && pending.peekFirst().result.isDone())
 		{
 			PendingDecision done = pending.pollFirst();
-			if (done.generation != generation || done.result.isCompletedExceptionally())
+			if (done.result.isCompletedExceptionally())
+			{
+				logFailure(done.result);
+				// No decision is coming for this checkpoint: stop waiting for one.
+				if (done.generation == generation && awaitingDecisionAt == done.checkpoint.bouldersCompleted)
+				{
+					awaitingDecisionAt = -1;
+				}
+				continue;
+			}
+			if (done.generation != generation)
 			{
 				continue;
 			}

@@ -31,6 +31,8 @@ final class DuoCoach implements Coach
 	private DuoEngine engine;
 	private PluginWorld world;
 	private String lastPlace;
+	// The reset count this engine state belongs to.
+	private int appliedResets;
 
 	// Hand-over between the game thread and the processing.
 	private final Object lock = new Object();
@@ -39,6 +41,9 @@ final class DuoCoach implements Coach
 	private int broken;
 	private boolean mineScaled;
 	private boolean running;
+	// Resets asked for: the processing clears its engine state when it sees a new one, and drops
+	// results worked out for a game that has since been reset.
+	private int resets;
 	private final List<String> log = new ArrayList<>();
 	private volatile StrategyCoach.Instruction shown;
 
@@ -99,27 +104,32 @@ final class DuoCoach implements Coach
 	@Override
 	public void reset()
 	{
-		synchronized (work)
-		{
-			engine = null;
-			world = null;
-			lastPlace = null;
-			teleportOut[0] = null;
-			teleportOut[1] = null;
-			fixRockPile = -1;
-			rockAfterPile = -1;
-			rockTrip = null;
-			rockTripWanted = false;
-		}
+		// Never waits for the processing (it can take a while): the engine state is cleared by the
+		// processing itself, before its next observation.
 		synchronized (lock)
 		{
+			resets++;
 			latest = null;
 			updatePending = false;
 			broken = 0;
 			mineScaled = false;
 			log.clear();
+			shown = null;
 		}
-		shown = null;
+	}
+
+	/** Clears the engine state for a new game (under `work`). */
+	private void clearEngine()
+	{
+		engine = null;
+		world = null;
+		lastPlace = null;
+		teleportOut[0] = null;
+		teleportOut[1] = null;
+		fixRockPile = -1;
+		rockAfterPile = -1;
+		rockTrip = null;
+		rockTripWanted = false;
 	}
 
 	@Override
@@ -200,6 +210,7 @@ final class DuoCoach implements Coach
 			boolean update;
 			int brokenNow;
 			boolean scaled;
+			int game;
 			synchronized (lock)
 			{
 				if (latest == null)
@@ -213,13 +224,20 @@ final class DuoCoach implements Coach
 				updatePending = false;
 				brokenNow = broken;
 				scaled = mineScaled;
+				game = resets;
 			}
 			List<String> notes;
+			StrategyCoach.Instruction next = null;
 			synchronized (work)
 			{
+				if (appliedResets != game)
+				{
+					clearEngine();
+					appliedResets = game;
+				}
 				try
 				{
-					process(o, update, brokenNow, scaled);
+					next = process(o, update, brokenNow, scaled);
 				}
 				catch (RuntimeException e)
 				{
@@ -230,14 +248,19 @@ final class DuoCoach implements Coach
 				}
 				notes = engine == null ? Collections.emptyList() : engine.takeLog();
 			}
-			if (!notes.isEmpty())
+			synchronized (lock)
 			{
-				synchronized (lock)
+				if (game != resets)
 				{
-					for (String n : notes)
-					{
-						log.add(n.replace("P0", "East").replace("P1", "West"));
-					}
+					continue; // reset meanwhile: this was the previous game
+				}
+				if (next != null)
+				{
+					shown = next;
+				}
+				for (String n : notes)
+				{
+					log.add(n.replace("P0", "East").replace("P1", "West"));
 				}
 			}
 		}
@@ -245,7 +268,8 @@ final class DuoCoach implements Coach
 
 	// ------------------------------------------------------------ the game -> the engine
 
-	private void process(StrategyCoach.Observation o, boolean update, int brokenNow, boolean scaled)
+	/** Moves the engine on to this observation; returns the step to show. */
+	private StrategyCoach.Instruction process(StrategyCoach.Observation o, boolean update, int brokenNow, boolean scaled)
 	{
 		if (engine == null)
 		{
@@ -306,7 +330,7 @@ final class DuoCoach implements Coach
 		// Your rocks and caps are what the game shows (the engine counts its own as it goes).
 		mine.rocks = o.rocksInHand;
 		mine.caps = o.capsMade;
-		shown = instruction(o);
+		return instruction(o);
 	}
 
 	/** The game seen by the engine: what the plugin observes, and confirmations of each action. */

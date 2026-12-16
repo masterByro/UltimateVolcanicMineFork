@@ -1415,6 +1415,8 @@ public class UltimateVolcanicMinePlugin extends Plugin
 		{
 			if (coach != null && brokenStage > 0 && lastObservation != null && hasGameStarted())
 			{
+				// Last tick's state again: its stability update (if any) has already been passed on.
+				lastObservation = lastObservation.repeat();
 				coach.onBoulderBroken(brokenStage, lastObservation);
 				showCoach(coach.update(lastObservation));
 			}
