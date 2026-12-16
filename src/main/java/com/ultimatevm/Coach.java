@@ -18,14 +18,10 @@ interface Coach
 
 	void reset();
 
-	/** Decisions and events since last time (for the chat and the trace). */
+	/** Decisions and events since last time (for the chat). */
 	List<String> takeLog();
 
-	List<String> debugLines();
-
 	int getBouldersBroken();
-
-	void setTrace(StrategyCoach.TraceSink trace);
 
 	/** Heavy work goes here (null: done at once, on the caller's thread). */
 	void setBackground(java.util.concurrent.Executor background);
@@ -33,6 +29,6 @@ interface Coach
 	/** Background work under way. */
 	boolean isWorking();
 
-	/** For the trace header: "solo", "duo-west" or "duo-east". */
+	/** "solo", "duo-west" or "duo-east". */
 	String kind();
 }

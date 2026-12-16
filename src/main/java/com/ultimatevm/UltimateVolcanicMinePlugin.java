@@ -24,7 +24,6 @@ import net.runelite.client.util.Text;
 import net.runelite.api.widgets.Widget;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
@@ -86,21 +85,7 @@ public class UltimateVolcanicMinePlugin extends Plugin
 	private CoachHighlightOverlay coachHighlightOverlay;
 
 	@Inject
-	private CoachDebugOverlay coachDebugOverlay;
-
-	@Inject
 	private CoachPathOverlay coachPathOverlay;
-
-	@Inject
-	private net.runelite.client.ui.DrawManager drawManager;
-
-	// Coach debugging: one folder per game with the trace and a screenshot per step.
-	private CoachTracer coachTracer;
-	private int coachStep;
-	private String lastHighlightStatus;
-	private int lastMiningXp = -1;
-	private int lastPoints = -1;
-	private int gameStartMiningXp = -1;
 
 	// Where the mine's vents, chambers, rocks and staircases are (for the coach's highlights).
 	private final MineLayout mineLayout = new MineLayout();
@@ -110,7 +95,6 @@ public class UltimateVolcanicMinePlugin extends Plugin
 	private boolean coachPicked;
 	private StrategyCoach.Observation lastObservation;
 	private String lastCoachText;
-	private String lastCoachNext;
 	// Large Rocks the player is carrying (taken from a pile, used up blocking a chamber).
 	private int rocksInHand;
 	// Chamber flips this game by this player (each pays as a cap, up to 6).
@@ -180,53 +164,7 @@ public class UltimateVolcanicMinePlugin extends Plugin
 	private int maxPlayerCount, ticksSinceLobbyStart;
 	private PlayerCountInfoBox playerCountBox;
 	private VentStatusOverlayOverride ventStatusOverlayOverride;
-	private final MineAuditLogger mineAuditLogger = new MineAuditLogger();
 
-	@Inject
-	private net.runelite.client.eventbus.EventBus eventBus;
-	private MovementTracer movementTracer;
-
-	// Dev tools for the route-time model: "::vmdump" writes the loaded tiles/objects to a JSON
-	// file; "::vmtrace" toggles a per-tick movement log.
-	@Subscribe
-	public void onCommandExecuted(CommandExecuted event)
-	{
-		String result = null;
-		if (MapDumper.COMMAND.equalsIgnoreCase(event.getCommand()))
-		{
-			result = new MapDumper(client).dump();
-		}
-		else if (MovementTracer.COMMAND.equalsIgnoreCase(event.getCommand()))
-		{
-			if (movementTracer != null && movementTracer.isOn())
-			{
-				eventBus.unregister(movementTracer);
-				result = movementTracer.stop();
-			}
-			else
-			{
-				movementTracer = new MovementTracer(client);
-				result = movementTracer.start();
-				if (movementTracer.isOn())
-				{
-					eventBus.register(movementTracer);
-				}
-			}
-		}
-		if (result != null)
-		{
-			client.addChatMessage(ChatMessageType.GAMEMESSAGE, "", result, null);
-		}
-	}
-
-	private void stopMovementTracer()
-	{
-		if (movementTracer != null && movementTracer.isOn())
-		{
-			eventBus.unregister(movementTracer);
-			movementTracer.stop();
-		}
-	}
 	// Simulation time (seconds) the player walked away from the boulder, or null while at it - lets
 	// the guide time a "Fix X now" detour from when the player actually set off.
 	private Integer awayFromBoulderSince;
@@ -277,18 +215,12 @@ public class UltimateVolcanicMinePlugin extends Plugin
 
 		overlayManager.remove(coachOverlay);
 		overlayManager.remove(coachHighlightOverlay);
-		overlayManager.remove(coachDebugOverlay);
 		overlayManager.remove(coachPathOverlay);
-		if(config.showGuide() || config.coachDebug())
+		if(config.showGuide())
 		{
 			overlayManager.add(coachPathOverlay);
 			overlayManager.add(coachOverlay);
 			overlayManager.add(coachHighlightOverlay);
-		}
-		if(config.coachDebug()) overlayManager.add(coachDebugOverlay);
-		if (!config.coachTrace() && coachTracer != null)
-		{
-			coachTracer.stop(null);
 		}
 
 		if (ventStatusOverlayOverride != null)
@@ -321,22 +253,19 @@ public class UltimateVolcanicMinePlugin extends Plugin
 		capInfoBox = new CapCounterInfoBox(capCounter, this);
 		blowUpChanceInfoBox = new BlowUpChanceInfoBox(this);
 		blowUpChanceInfoBoxShown = false;
-		coachTracer = new CoachTracer(drawManager, executor);
 		coach = newCoach(UltimateVolcanicMineConfig.CoachTeam.SOLO);
-		coachDebugOverlay.setLines(this::coachDebugLines);
 		coachPaths = CoachPaths.load();
 		coachPathOverlay.setSources(mineLayout, coachPaths);
 		coachHighlightOverlay.setLayout(mineLayout);
 		timedObjectOverlay.setRockTracker(timedObjectTracker);
 		overlayManager.add(timedObjectOverlay);
 		if(config.showBoulderHealth()) overlayManager.add(boulderHealthOverlay);
-		if(config.showGuide() || config.coachDebug())
+		if(config.showGuide())
 		{
 			overlayManager.add(coachPathOverlay);
 			overlayManager.add(coachOverlay);
 			overlayManager.add(coachHighlightOverlay);
 		}
-		if(config.coachDebug()) overlayManager.add(coachDebugOverlay);
 		eruptionTime = (int) (config.eruptionWarningTime() * SECONDS_TO_TICKS);
 		ventWarningTime = (int) (config.ventWarningTime() * SECONDS_TO_TICKS);
 	}
@@ -344,18 +273,12 @@ public class UltimateVolcanicMinePlugin extends Plugin
 	@Override
 	protected void shutDown() throws Exception
 	{
-		stopMovementTracer();
 		ventStatusOverlayOverride = null;
 		overlayManager.remove(timedObjectOverlay);
 		overlayManager.remove(boulderHealthOverlay);
 		overlayManager.remove(coachOverlay);
 		overlayManager.remove(coachHighlightOverlay);
-		overlayManager.remove(coachDebugOverlay);
 		overlayManager.remove(coachPathOverlay);
-		if (coachTracer != null)
-		{
-			coachTracer.shutdown();
-		}
 		infoBoxManager.removeInfoBox(capInfoBox);
 		removeBlowUpChanceInfoBox();
 		boulderHealthOverlay.resetTracking();
@@ -464,11 +387,6 @@ public class UltimateVolcanicMinePlugin extends Plugin
 		{
 			ventStatusOverlayOverride.overrideVentStatusWidgetsFromVarbits();
 			ventStatusOverlayOverride.updateChamberStatusWidgetColors(config.chamberStatusPredictionColors());
-		}
-		if (config.mineAuditLog())
-		{
-			mineAuditLogger.onTick(estimatedTimeRemaining, timeRemainingFromServer, currentStability,
-				ventStatusA, ventStatusB, ventStatusC, chamberStatus, client.getVarbitValue(VARBIT_PLAYER_COUNT));
 		}
 		if (shouldResetPredictionsAtFiveMinuteMark())
 		{
@@ -580,8 +498,6 @@ public class UltimateVolcanicMinePlugin extends Plugin
 			// It lands on the game tick about to be processed: if that's a vent move or stability
 			// update, it was cancelled - the vent inference takes that as fact.
 			ventInference.onEarthquakeMessage();
-			mineAuditLogger.onEarthquake();
-			traceEvent("earthquake");
 		}
 
 		boolean inVm = isInVM();
@@ -615,7 +531,6 @@ public class UltimateVolcanicMinePlugin extends Plugin
 			? new DuoCoach(team == UltimateVolcanicMineConfig.CoachTeam.DUO_WEST, this::coachPredictor)
 			: new StrategyCoach(this::coachPredictor);
 		c.setBackground(executor);
-		c.setTrace((type, fields) -> coachTracer.record(type, fields));
 		return c;
 	}
 
@@ -639,7 +554,6 @@ public class UltimateVolcanicMinePlugin extends Plugin
 		if (!coach.kind().equals(team.isDuo() ? (team == UltimateVolcanicMineConfig.CoachTeam.DUO_WEST ? "duo-west" : "duo-east") : "solo"))
 		{
 			coach = newCoach(team);
-			traceEvent("coach", "coach", coach.kind(), "players", players);
 		}
 		boolean stillWaiting = duoSet && !team.isDuo() && VM_TOTAL_GAME_TICKS - estimatedTimeRemaining < COACH_PICK_TICKS;
 		if (stillWaiting)
@@ -718,141 +632,10 @@ public class UltimateVolcanicMinePlugin extends Plugin
 			return;
 		}
 		pickCoach();
-		if (coachTracer != null)
-		{
-			coachTracer.setClock(gameTicks, estimatedTimeRemaining);
-			if (config.coachTrace() && !coachTracer.isOn())
-			{
-				startCoachTrace(currentStability);
-			}
-		}
 		StrategyCoach.Observation o = observe(currentStability, chamberStatus, ventA, ventB, ventC, stabilityUpdate);
 		lastObservation = o;
 		StrategyCoach.Instruction instruction = coach.update(o);
 		showCoach(instruction);
-		traceTick(o);
-	}
-
-	private void startCoachTrace(int stability)
-	{
-		java.util.Map<String, Object> header = new java.util.LinkedHashMap<>();
-		header.put("format", "uvm-coach-1");
-		header.put("coach", coach.kind());
-		header.put("players", client.getVarbitValue(VARBIT_PLAYER_COUNT));
-		header.put("stability", stability);
-		header.put("miningXp", client.getSkillExperience(Skill.MINING));
-		header.put("miningLevel", client.getRealSkillLevel(Skill.MINING));
-		header.put("points", client.getVarbitValue(VARBIT_POINTS));
-		coachTracer.start(header);
-		coachStep = 0;
-		lastHighlightStatus = null;
-		gameStartMiningXp = client.getSkillExperience(Skill.MINING);
-		lastMiningXp = gameStartMiningXp;
-		lastPoints = client.getVarbitValue(VARBIT_POINTS);
-		if (coachTracer.isOn() && config.coachChat())
-		{
-			client.addChatMessage(ChatMessageType.GAMEMESSAGE, "UVM", "Recording this game for the coach check: " + coachTracer.getFolder().getName(), null);
-		}
-	}
-
-	private void traceTick(StrategyCoach.Observation o)
-	{
-		if (coachTracer == null || !coachTracer.isOn())
-		{
-			return;
-		}
-		java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
-		m.put("now", o.now);
-		Player player = client.getLocalPlayer();
-		WorldPoint origin = mineLayout.westStairs();
-		if (player != null)
-		{
-			WorldPoint at = player.getWorldLocation();
-			if (origin != null)
-			{
-				m.put("dx", at.getX() - origin.getX());
-				m.put("dy", at.getY() - origin.getY());
-			}
-			m.put("plane", at.getPlane());
-			m.put("anim", player.getAnimation());
-		}
-		m.put("stab", o.stability);
-		m.put("chamber", o.chamberStatus);
-		m.put("vents", o.rawVents);
-		m.put("boulder", o.boulderNumber);
-		m.put("health", boulderHealthOverlay.getCurrentHealth());
-		m.put("atBoulder", o.atBoulder);
-		m.put("rocks", o.rocksInHand);
-		m.put("caps", o.capsMade);
-		m.put("combos", ventInference.getCount());
-		m.put("step", coachStep);
-		coachTracer.record("tick", m);
-		String highlight = coachHighlightOverlay.getStatus();
-		if (highlight != null && !highlight.equals(lastHighlightStatus))
-		{
-			lastHighlightStatus = highlight;
-			coachTracer.record("highlight", java.util.Collections.singletonMap("status", highlight));
-		}
-	}
-
-	private void traceEvent(String type, Object... keyValues)
-	{
-		if (coachTracer == null || !coachTracer.isOn())
-		{
-			return;
-		}
-		java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
-		for (int i = 0; i + 1 < keyValues.length; i += 2)
-		{
-			m.put(String.valueOf(keyValues[i]), keyValues[i + 1]);
-		}
-		coachTracer.record(type, m);
-	}
-
-	private List<String> coachDebugLines()
-	{
-		List<String> lines = new ArrayList<>(coach == null ? Collections.emptyList() : coach.debugLines());
-		lines.add("Highlight: " + coachHighlightOverlay.getStatus());
-		lines.add("Rocks in hand: " + rocksInHand + "   chamber flips (caps): " + chamberFlips
-			+ "   possible vents: " + ventInference.getCount());
-		List<String> missing = new ArrayList<>();
-		for (MineLayout.Spot spot : MineLayout.Spot.values())
-		{
-			if (mineLayout.find(spot) == null)
-			{
-				missing.add(spot.name().toLowerCase());
-			}
-		}
-		lines.add(missing.isEmpty() ? "Mine spots: all found" : "Mine spots missing: " + String.join(", ", missing));
-		lines.add("Recording: " + (coachTracer != null && coachTracer.isOn() ? coachTracer.getFolder().getName() : "off"));
-		return lines;
-	}
-
-	@Subscribe
-	public void onStatChanged(StatChanged event)
-	{
-		if (event.getSkill() != Skill.MINING || !isInVM())
-		{
-			return;
-		}
-		int xp = event.getXp();
-		if (lastMiningXp >= 0 && xp > lastMiningXp)
-		{
-			traceEvent("xp", "delta", xp - lastMiningXp, "total", xp - Math.max(0, gameStartMiningXp),
-				"boulder", boulderHealthOverlay.getCurrentBoulderNumber());
-		}
-		lastMiningXp = xp;
-	}
-
-	@Subscribe
-	public void onMenuOptionClicked(MenuOptionClicked event)
-	{
-		if (coachTracer == null || !coachTracer.isOn())
-		{
-			return;
-		}
-		traceEvent("click", "option", Text.removeTags(event.getMenuOption()), "target", Text.removeTags(event.getMenuTarget()),
-			"id", event.getId(), "action", String.valueOf(event.getMenuAction()));
 	}
 
 	// Paths between the coach's places (also used to pick the nearer staircase to leave by).
@@ -941,7 +724,6 @@ public class UltimateVolcanicMinePlugin extends Plugin
 		coachPathOverlay.setInstruction(instruction);
 		for (String line : coach.takeLog())
 		{
-			traceEvent("note", "text", line);
 			if (config.guideConsoleOutput())
 			{
 				log.info("UVM Coach | {}", line);
@@ -955,24 +737,8 @@ public class UltimateVolcanicMinePlugin extends Plugin
 			{
 				client.addChatMessage(ChatMessageType.GAMEMESSAGE, "UVM", "Next: " + text, null);
 			}
-			if (coachTracer != null && coachTracer.isOn())
-			{
-				coachStep++;
-				String shot = config.coachScreenshots() && config.showGuide() ? coachTracer.screenshot(instruction.action + "_" + instruction.text) : null;
-				traceEvent("step", "step", coachStep, "action", String.valueOf(instruction.action), "spot", String.valueOf(instruction.spot),
-					"text", instruction.text, "detail", instruction.detail, "next", instruction.next, "from", instruction.from, "place", instruction.place,
-					"nextPlace", instruction.nextPlace, "urgent", instruction.urgent, "screenshot", shot);
-			}
 		}
 		lastCoachText = text;
-		// Every change to the "Next" line (the verifier checks the forecasts against what came next).
-		String next = instruction == null ? null : instruction.next;
-		if (!java.util.Objects.equals(next, lastCoachNext))
-		{
-			lastCoachNext = next;
-			traceEvent("next", "next", next, "nextPlace", instruction == null ? null : instruction.nextPlace,
-				"during", instruction == null ? null : instruction.text);
-		}
 	}
 
 	private void refreshBlowUpChance(int currentStability, int chamberStatus)
@@ -1021,8 +787,6 @@ public class UltimateVolcanicMinePlugin extends Plugin
 				}
 				setBlowUpChance(prediction.blowUpChancePercent);
 				printBlowUpTimelineToChat(prediction.blowUpChancePercent, prediction.stabilityRangeOverTime);
-				mineAuditLogger.onPrediction("vents(" + combos + " combos)", simulationTime, currentStability,
-					prediction.stabilityRangeOverTime, prediction.likely);
 				logMineStatusPrediction(
 					"UVM Sim | time={}s, combos={}, restarts={}, stability={}, chamberStatus={}, blowUpChance={}%, rangeTimeline={}",
 					simulationTime, combos, ventInference.getRestarts(), currentStability, chamberStatus,
@@ -1113,7 +877,6 @@ public class UltimateVolcanicMinePlugin extends Plugin
 	private void resetPredictionsForFiveMinuteMark(int currentStability, int chamberStatus)
 	{
 		predictionsResetAtFiveMinutes = true;
-		mineAuditLogger.onFiveMinuteReset();
 		stabilityTracker.rebase(currentStability);
 		futureStabilityTracker.initialize();
 		futureStabilityTracker.setDisplayCount(config.predictedStabilityChangeHistoryCount());
@@ -1400,7 +1163,6 @@ public class UltimateVolcanicMinePlugin extends Plugin
 			{
 				handleChamberStatusChanged(lastKnownChamberStatus, chamberStatus);
 				int changed = myFlips(lastKnownChamberStatus ^ chamberStatus);
-				traceEvent("chamber", "from", lastKnownChamberStatus, "to", chamberStatus, "mine", changed);
 				chamberFlips += Integer.bitCount(changed);
 				// Blocking a chamber uses up a rock in hand.
 				rocksInHand = Math.max(0, rocksInHand - Integer.bitCount(changed & chamberStatus));
@@ -1424,12 +1186,6 @@ public class UltimateVolcanicMinePlugin extends Plugin
 
 		//Keep track of points for our cap counter
 		if(event.getVarbitId() == VARBIT_POINTS) {
-			int points = client.getVarbitValue(VARBIT_POINTS);
-			if (lastPoints >= 0 && points != lastPoints)
-			{
-				traceEvent("points", "delta", points - lastPoints, "total", points);
-			}
-			lastPoints = points;
 			int playerX = client.getLocalPlayer().getWorldLocation().getX();
 			int playerY = client.getLocalPlayer().getWorldLocation().getY();
 			if(capCounter.updateScore(client.getVarbitValue(VARBIT_POINTS), playerX, playerY)) {
@@ -1536,7 +1292,6 @@ public class UltimateVolcanicMinePlugin extends Plugin
 				{
 					rocksTakenByPile[pile]++;
 				}
-				traceEvent("rock_taken", "rocks", rocksInHand, "pile", pile);
 			}
 		}
 	}
@@ -1556,29 +1311,15 @@ public class UltimateVolcanicMinePlugin extends Plugin
 	}
 
 	private void resetGameVariables() {
-		mineAuditLogger.onGameEnd();
 		ventInference.reset();
 		gameTicks = 0;
 		java.util.Arrays.fill(lastRawVents, VentRules.UNKNOWN);
-		if (coachTracer != null && coachTracer.isOn())
-		{
-			java.util.Map<String, Object> footer = new java.util.LinkedHashMap<>();
-			footer.put("miningXpGained", lastMiningXp - Math.max(0, gameStartMiningXp));
-			footer.put("points", lastPoints);
-			footer.put("caps", chamberFlips);
-			footer.put("bouldersBroken", coach.getBouldersBroken());
-			coachTracer.stop(footer);
-		}
-		lastMiningXp = -1;
-		lastPoints = -1;
-		gameStartMiningXp = -1;
 		coach.reset();
 		coachPicked = false;
 		beenDown = false;
 		java.util.Arrays.fill(rocksTakenByPile, 0);
 		lastObservation = null;
 		lastCoachText = null;
-		lastCoachNext = null;
 		rocksInHand = 0;
 		chamberFlips = 0;
 		coachOverlay.setInstruction(null);
@@ -1672,7 +1413,6 @@ public class UltimateVolcanicMinePlugin extends Plugin
 		int brokenStage = BoulderHealthOverlay.brokenStageOf(npc.getId());
 		if (boulderHealthOverlay.handleBreakStageNpc(npc.getId()))
 		{
-			traceEvent("boulder_broken", "boulder", brokenStage);
 			if (coach != null && brokenStage > 0 && lastObservation != null && hasGameStarted())
 			{
 				coach.onBoulderBroken(brokenStage, lastObservation);

@@ -25,7 +25,6 @@ final class DuoCoach implements Coach
 	private final boolean west;
 	private final StrategyCoach.PredictorSource predictors;
 	private java.util.concurrent.Executor background;
-	private StrategyCoach.TraceSink trace;
 
 	// Engine state (only touched while processing, under `work`).
 	private final Object work = new Object();
@@ -42,7 +41,6 @@ final class DuoCoach implements Coach
 	private boolean running;
 	private final List<String> log = new ArrayList<>();
 	private volatile StrategyCoach.Instruction shown;
-	private volatile List<String> debug = Collections.emptyList();
 
 	DuoCoach(boolean west, StrategyCoach.PredictorSource predictors)
 	{
@@ -84,12 +82,6 @@ final class DuoCoach implements Coach
 	}
 
 	@Override
-	public void setTrace(StrategyCoach.TraceSink trace)
-	{
-		this.trace = trace;
-	}
-
-	@Override
 	public void setBackground(java.util.concurrent.Executor background)
 	{
 		this.background = background;
@@ -128,7 +120,6 @@ final class DuoCoach implements Coach
 			log.clear();
 		}
 		shown = null;
-		debug = Collections.emptyList();
 	}
 
 	@Override
@@ -167,12 +158,6 @@ final class DuoCoach implements Coach
 			log.clear();
 			return out;
 		}
-	}
-
-	@Override
-	public List<String> debugLines()
-	{
-		return debug;
 	}
 
 	@Override
@@ -254,15 +239,6 @@ final class DuoCoach implements Coach
 						log.add(n.replace("P0", "East").replace("P1", "West"));
 					}
 				}
-				if (trace != null)
-				{
-					for (String n : notes)
-					{
-						java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
-						m.put("text", n.replace("P0", "East").replace("P1", "West"));
-						trace.record("duo", m);
-					}
-				}
 			}
 		}
 	}
@@ -331,7 +307,6 @@ final class DuoCoach implements Coach
 		mine.rocks = o.rocksInHand;
 		mine.caps = o.capsMade;
 		shown = instruction(o);
-		debug = debugLines(o);
 	}
 
 	/** The game seen by the engine: what the plugin observes, and confirmations of each action. */
@@ -817,30 +792,4 @@ final class DuoCoach implements Coach
 		}
 	}
 
-	// ------------------------------------------------------------ debugging
-
-	private List<String> debugLines(StrategyCoach.Observation o)
-	{
-		List<String> lines = new ArrayList<>();
-		lines.add(String.format(Locale.ROOT, "Duo %s  t=%.1f  boulder %d  reset %s  C/B run %s  half-2 checks %s", me(), engine.t,
-			engine.boulder + 1, engine.resetDone, engine.cPre, engine.h2ChecksPending));
-		for (DuoEngine.Player p : engine.players)
-		{
-			StringBuilder steps = new StringBuilder();
-			for (int k = 0; k < Math.min(5, p.steps.size()); k++)
-			{
-				steps.append(k == 0 ? "" : " ").append(p.steps.get(k));
-			}
-			lines.add(String.format(Locale.ROOT, "%s%s: at %s%s caps %d rocks %d%s leave %s | %s", role(p.pid), p == world.local ? " (you)" : "",
-				p.node, p.mining ? " mining" : "", p.caps, p.rocks, p.trip != null ? (p.trip.cap ? " cap pair" : " trip " + p.trip.stops) : "",
-				p.leaveAt == null ? "-" : String.format(Locale.ROOT, "%.0f", p.leaveAt), steps));
-		}
-		StringBuilder pend = new StringBuilder();
-		for (DuoEngine.Act a : engine.pending)
-		{
-			pend.append(String.format(Locale.ROOT, " %s@%.0f", a.v, a.t));
-		}
-		lines.add("Fixes on the way:" + (pend.length() == 0 ? " none" : pend) + "   predicted blow-up " + engine.dNow);
-		return lines;
-	}
 }

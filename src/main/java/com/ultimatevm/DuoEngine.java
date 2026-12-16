@@ -276,7 +276,7 @@ final class DuoEngine
 	boolean teleported;
 	Integer dNow;                 // the last predicted blow-up (leave times are worked back from it)
 	double roll0;
-	/** Decisions and events, for the coach's notes and the trace. */
+	/** Decisions and events, for the coach's notes. */
 	final List<String> log = new ArrayList<>();
 
 	DuoEngine(World world)

@@ -33,50 +33,6 @@ final class StrategyPredictor
 		this.time = time;
 	}
 
-	/** Largest candidate list written into a trace record (packed: ~12 bytes a candidate). */
-	static final int MAX_TRACED_CANDIDATES = 140000;
-
-	/**
-	 * The inputs, for the coach trace (so each decision can be re-run in the simulator). Candidates
-	 * are packed as base64: little-endian int32 keys (a * 101 + b) * 101 + c, and float64 weights.
-	 */
-	java.util.Map<String, Object> traceFields()
-	{
-		java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
-		m.put("stability", stability);
-		m.put("chamber", chamberStatus);
-		m.put("startSecond", time);
-		m.put("n", candidates.size());
-		if (candidates.size() <= MAX_TRACED_CANDIDATES)
-		{
-			java.nio.ByteBuffer keys = java.nio.ByteBuffer.allocate(candidates.size() * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-			java.nio.ByteBuffer w = java.nio.ByteBuffer.allocate(weights.length * 8).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-			for (int i = 0; i < candidates.size(); i++)
-			{
-				int[] v = candidates.get(i);
-				keys.putInt((v[0] * 101 + v[1]) * 101 + v[2]);
-				w.putDouble(weights[i]);
-			}
-			m.put("cands", gzipBase64(keys.array()));
-			m.put("w", gzipBase64(w.array()));
-		}
-		return m;
-	}
-
-	private static String gzipBase64(byte[] bytes)
-	{
-		java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(bytes.length / 4 + 64);
-		try (java.util.zip.GZIPOutputStream gzip = new java.util.zip.GZIPOutputStream(out))
-		{
-			gzip.write(bytes);
-		}
-		catch (java.io.IOException e)
-		{
-			throw new java.io.UncheckedIOException(e);
-		}
-		return java.util.Base64.getEncoder().encodeToString(out.toByteArray());
-	}
-
 	boolean isEmpty()
 	{
 		return candidates.isEmpty() || totalWeight <= 0;

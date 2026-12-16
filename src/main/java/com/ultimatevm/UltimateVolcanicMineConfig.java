@@ -231,39 +231,6 @@ public interface UltimateVolcanicMineConfig extends Config
 	{
 		return false;
 	}
-	@ConfigItem(
-			keyName = "coachTrace",
-			name = "Record Games",
-			description = "Writes each game to .runelite/ultimate-volcanic-mine/coach/<time>/trace.jsonl: every tick, XP drop, point, click and coach decision with its inputs (for volcanicMine/verify_coach_trace.py)",
-			position = 6,
-			section = strategyCoach
-	)
-	default boolean coachTrace()
-	{
-		return true;
-	}
-	@ConfigItem(
-			keyName = "coachScreenshots",
-			name = "Screenshot Each Step",
-			description = "Saves a screenshot (with the coach's panel and highlight) in the game's folder each time the coach shows a new step",
-			position = 7,
-			section = strategyCoach
-	)
-	default boolean coachScreenshots()
-	{
-		return true;
-	}
-	@ConfigItem(
-			keyName = "coachDebug",
-			name = "Debug View",
-			description = "Shows the coach's internal state, what the highlight found, and labels every vent, chamber, rock and staircase the coach knows about",
-			position = 8,
-			section = strategyCoach
-	)
-	default boolean coachDebug()
-	{
-		return false;
-	}
 
 	@ConfigSection(
 			name = "Timing",
@@ -671,17 +638,6 @@ public interface UltimateVolcanicMineConfig extends Config
 			section = gameChatOutput
 	)
 	default boolean mineStatusPredictionConsoleOutput()
-	{
-		return false;
-	}
-	@ConfigItem(
-			keyName = "mineAuditLog",
-			name = "Prediction Audit Log",
-			description = "Log stability, vent moves, earthquakes and every stability prediction (with a check against what really happened) to the RuneLite log file",
-			position = 2,
-			section = gameChatOutput
-	)
-	default boolean mineAuditLog()
 	{
 		return false;
 	}

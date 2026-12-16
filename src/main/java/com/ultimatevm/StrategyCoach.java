@@ -52,12 +52,6 @@ final class StrategyCoach implements Coach
 		int[] rocksTaken = new int[3];
 	}
 
-	/** Receives a record of every decision with its inputs (the coach trace). */
-	interface TraceSink
-	{
-		void record(String type, java.util.Map<String, Object> fields);
-	}
-
 	/** The predictor for the current state, or null while too many vents are still possible. */
 	interface PredictorSource
 	{
@@ -301,8 +295,6 @@ final class StrategyCoach implements Coach
 	private final PredictorSource predictorSource;
 	// Where the heavy decisions run (null = right away, as in tests).
 	private java.util.concurrent.Executor background;
-	private TraceSink trace;
-	private int traceId;
 	private final Deque<PendingDecision> pending = new ArrayDeque<>();
 	// Other background work (walk-out time, early fixes during B4), applied in order.
 	private final Deque<PendingWork<?>> work = new ArrayDeque<>();
@@ -334,34 +326,6 @@ final class StrategyCoach implements Coach
 	StrategyCoach(PredictorSource predictorSource)
 	{
 		this.predictorSource = predictorSource;
-	}
-
-	@Override
-	public void setTrace(TraceSink trace)
-	{
-		this.trace = trace;
-	}
-
-	private void trace(String kind, StrategyPredictor p, double now, Object... keyValues)
-	{
-		if (trace == null)
-		{
-			return;
-		}
-		java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
-		m.put("kind", kind);
-		m.put("now", now);
-		for (int i = 0; i + 1 < keyValues.length; i += 2)
-		{
-			m.put(String.valueOf(keyValues[i]), keyValues[i + 1]);
-		}
-		m.put("id", traceId++);
-		if (p != null)
-		{
-			// Expanded (and packed) by TraceExpander on the trace's own thread.
-			m.put(TraceExpander.PREDICTOR, p);
-		}
-		trace.record("decision", m);
 	}
 
 	@Override
@@ -444,29 +408,6 @@ final class StrategyCoach implements Coach
 	public int getBouldersBroken()
 	{
 		return bouldersBroken;
-	}
-
-	/** The coach's state, for the debug view. */
-	@Override
-	public List<String> debugLines()
-	{
-		List<String> out = new ArrayList<>();
-		out.add("Boulders broken: " + bouldersBroken + "   plan: " + (plan == null ? "-" : plan));
-		out.add("Steps queued: " + (tasks.isEmpty() ? "none" : ""));
-		int n = 0;
-		for (Task task : tasks)
-		{
-			if (n++ >= 6)
-			{
-				out.add("  ...");
-				break;
-			}
-			out.add("  " + describe(task));
-		}
-		out.add("Pending decisions: " + pending.size() + (teleport ? "   TELEPORT" : "") + (leaving ? "   LEAVING (" + leaveReason + ")" : ""));
-		out.add(String.format(Locale.ROOT, "Early fixes B/C: %s/%s   walk out by: %s", earlyFixB, earlyFixC,
-			leaveAt == Double.MAX_VALUE ? "-" : clock(leaveAt)));
-		return out;
 	}
 
 	private static String clock(double now)
@@ -557,8 +498,6 @@ final class StrategyCoach implements Coach
 				{
 					List<Task> caps = new ArrayList<>();
 					int n = HalfTwoPlanner.windowCaps(obs.now, b3Done, (obs.chamberStatus & 2) != 0, obs.rocksInHand, obs.capsMade);
-					trace("window_caps", null, obs.now, "b3Done", b3Done, "rocks", obs.rocksInHand, "caps", obs.capsMade,
-						"chamber", obs.chamberStatus, "result", n);
 					for (int i = 0; i < n; i++)
 					{
 						caps.add(new ChamberTask(1, true, "while B4 rolls in"));
@@ -602,7 +541,6 @@ final class StrategyCoach implements Coach
 		StrategyPredictor p = predictorFor(o);
 		boolean bKnown = o.rawVents[1] != VentRules.UNKNOWN || (p != null && p.isKnown(1));
 		boolean check = !bCheckedHalf1 && !bKnown && p != null && HalfOnePlanner.shouldCheckB(p, o.now);
-		trace("b_check", p, o.now, "bKnown", bKnown, "result", check);
 		if (check)
 		{
 			bCheckedHalf1 = true;
@@ -734,9 +672,6 @@ final class StrategyCoach implements Coach
 		{
 			awaitingDecisionAt = -1;
 		}
-		trace("h1", p, now, "checkpoint", checkpoint.name(), "remaining", miningRemaining, "whileMining", whileMining,
-			"result", decision.plan.name(), "deathRate", decision.deathRate, "startsNow", decision.startsNow(checkpoint),
-			"stale", bouldersBroken != checkpoint.bouldersCompleted);
 		if (bouldersBroken != checkpoint.bouldersCompleted || now >= RESET_TIME)
 		{
 			// Its boulder has moved on (or it's 5:00): the decision's moment has passed.
@@ -811,7 +746,6 @@ final class StrategyCoach implements Coach
 				return next;
 			}
 			boolean flip = HalfTwoPlanner.flipBAfterB4(p);
-			trace("flip_b", p, obs.now, "result", flip);
 			if (flip)
 			{
 				note(obs, "B is heading away from 50 (" + percent(p.pHeadingAway(1)) + "): fix B leaving the chamber");
@@ -882,7 +816,6 @@ final class StrategyCoach implements Coach
 		List<Task> next = new ArrayList<>();
 		StrategyPredictor p = predictorFor(o);
 		boolean late = HalfTwoPlanner.capNowBecauseB5FinishesLate(o.now, b4Done);
-		trace("late_caps", null, o.now, "b4Done", b4Done, "rocks", o.rocksInHand, "caps", o.capsMade, "result", late);
 		if (late)
 		{
 			int rocks = o.rocksInHand;
@@ -896,7 +829,6 @@ final class StrategyCoach implements Coach
 			}
 		}
 		boolean fixC4 = p != null && HalfTwoPlanner.fixCAfterB4(p, earlyFixC);
-		trace("c_after_b4", p, o.now, "cDone", earlyFixC, "result", fixC4);
 		if (fixC4)
 		{
 			earlyFixC = true;
@@ -916,7 +848,6 @@ final class StrategyCoach implements Coach
 		}
 		HalfTwoPlanner.VentChecks checks = p == null ? HalfTwoPlanner.VentChecks.C_AND_B
 			: HalfTwoPlanner.ventChecksBeforeB5(p, o.now + queued * TICK, b4Done, fixC4);
-		trace("skip_checks", p, o.now, "b4Done", b4Done, "cFixed", fixC4, "result", checks == HalfTwoPlanner.VentChecks.NONE);
 		if (checks == HalfTwoPlanner.VentChecks.NONE)
 		{
 			note(o, "Short of time: straight to B5 (with the vent checks B5 couldn't be finished)");
@@ -948,7 +879,6 @@ final class StrategyCoach implements Coach
 				return next;
 			}
 			HalfTwoPlanner.B5Option option = HalfTwoPlanner.chooseAtBVent(p, o.now, b4Done, o.rocksInHand > 0, o.capsMade);
-			trace("b_vent", p, o.now, "b4Done", b4Done, "rock", o.rocksInHand > 0, "caps", o.capsMade, "result", option.name());
 			note(o, "At the B vent: " + option.label);
 			for (int vent : option.vents())
 			{
@@ -1018,7 +948,6 @@ final class StrategyCoach implements Coach
 		tasks.clear();
 		StrategyPredictor p = predictorFor(o);
 		boolean endCaps = HalfTwoPlanner.capAfterB5(p, o.now, o.capsMade);
-		trace("cap_after_b5", p, o.now, "caps", o.capsMade, "rockAvailable", o.rockAvailable[1], "result", endCaps);
 		if (endCaps)
 		{
 			if (o.rockAvailable[1] && endCapsNeedARock(o))
@@ -1358,7 +1287,6 @@ final class StrategyCoach implements Coach
 				later(() -> HalfTwoPlanner.leaveTime(p, exit, fixing), at ->
 				{
 					leaveAt = at;
-					trace("leave_time", p, now, "exit", exit, "fixing", fixing.size(), "result", at);
 				});
 			}
 			if (!leaving && o.now >= leaveAt)
@@ -1367,13 +1295,11 @@ final class StrategyCoach implements Coach
 				leaving = true;
 				leaveReason = o.now >= HalfTwoPlanner.GAME_END - exit - 1 ? "out before 10:00" : "the mine could blow up before you're out";
 				note(o, "Leave now: " + leaveReason);
-				trace("leave", null, o.now, "exit", exit, "leaveAt", leaveAt, "reason", leaveReason);
 			}
 			else if (leaving && o.now < leaveAt && !"out before 10:00".equals(leaveReason))
 			{
 				leaving = false;
 				note(o, "Safe again: carry on");
-				trace("leave_cancelled", null, o.now, "exit", exit, "leaveAt", leaveAt);
 			}
 		}
 		if (leaving)
@@ -1458,7 +1384,6 @@ final class StrategyCoach implements Coach
 			double now = o.now;
 			later(() -> HalfTwoPlanner.earlyFixesDuringB4(p, bDone, cDone), early ->
 			{
-				trace("early_b4", p, now, "bDone", bDone, "cDone", cDone, "result", early);
 				if (bouldersBroken != 3 || leaving || teleport || mineScaled)
 				{
 					return;

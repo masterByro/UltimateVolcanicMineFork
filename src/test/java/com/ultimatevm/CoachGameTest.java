@@ -36,26 +36,6 @@ public class CoachGameTest
 		return play(seed, null);
 	}
 
-	/** When set, games are recorded in the plugin's coach-trace format (tick/rem added here). */
-	static StrategyCoach.TraceSink recorder;
-	private static final int[] clock = new int[2];
-
-	private static void rec(String type, Object... keyValues)
-	{
-		if (recorder == null)
-		{
-			return;
-		}
-		java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
-		m.put("tick", clock[0]);
-		m.put("rem", clock[1]);
-		for (int i = 0; i + 1 < keyValues.length; i += 2)
-		{
-			m.put(String.valueOf(keyValues[i]), keyValues[i + 1]);
-		}
-		recorder.record(type, m);
-	}
-
 	static Outcome play(long seed, java.util.concurrent.Executor background)
 	{
 		Random random = new Random(seed);
@@ -73,21 +53,7 @@ public class CoachGameTest
 				: new StrategyPredictor(inference.getCandidates(), inference.getWeights(), o.chamberStatus, o.stability, o.startSecond);
 		});
 		coach.setBackground(background);
-		TraceExpander expander = new TraceExpander();
-		if (recorder != null)
-		{
-			coach.setTrace((type, fields) ->
-			{
-				java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
-				m.put("tick", clock[0]);
-				m.put("rem", clock[1]);
-				m.putAll(fields);
-				recorder.record(type, expander.expand(m));
-			});
-		}
 		Outcome out = new Outcome();
-		int points = 0;
-		int step = 0;
 		double[] xpLeft = {0};
 		int boulder = 1;
 		int boulderReadyAt = 1000 - 20;    // rem when the next boulder can be mined
@@ -97,11 +63,8 @@ public class CoachGameTest
 		int rocks = 0;
 		int caps = 0;
 		StrategyCoach.Observation previous = null;
-		rec("start", "format", "uvm-coach-1", "players", 1, "miningLevel", 99, "seed", seed);
 		for (int rem = 1000; rem >= 0; rem--)
 		{
-			clock[0] = 1000 - rem;
-			clock[1] = rem;
 			// Environment: one earthquake roll per tick, then the move and update due.
 			boolean quake = rem % 15 == 0 && rem < 1000 && random.nextDouble() < 16.0 / 89;
 			if (rem < 1000 && rem % 10 == 0 && rem != 500 && !(rem % 30 == 0 && quake))
@@ -167,16 +130,11 @@ public class CoachGameTest
 			i = coach.update(o);
 			previous = o;
 			out.last = i.text;
-			rec("tick", "now", o.now, "dx", 0, "dy", 0, "stab", stability, "chamber", chamber, "vents", raw, "boulder", boulder,
-				"health", mineLeft, "atBoulder", o.atBoulder, "rocks", rocks, "caps", caps, "step", step);
 
 			String key = i.action + ":" + i.spot + ":" + i.text.replaceAll("\\(\\d/6\\)", "");
 			if (!key.equals(stepKey))
 			{
 				stepKey = key;
-				step++;
-				rec("step", "step", step, "action", String.valueOf(i.action), "spot", String.valueOf(i.spot), "text", i.text,
-					"detail", i.detail, "urgent", i.urgent);
 				walk = i.action == CoachAction.MINE_BOULDER && boulder > 1 ? WALK_TICKS : WALK_TICKS;
 			}
 			if (walk > 0)
@@ -189,7 +147,6 @@ public class CoachGameTest
 				case LEAVE:
 					out.left = true;
 					out.caps = caps;
-					rec("end", "points", points, "caps", caps);
 					return out;
 				case TELEPORT:
 					out.teleported = true;
@@ -199,25 +156,8 @@ public class CoachGameTest
 					{
 						break;
 					}
-					if (recorder != null && mineLeft % 4 == 0)
-					{
-						// An XP drop and the boulder's points every 4 ticks, adding up to the simulator's averages.
-						int total = boulder == 5 ? B5_TICKS : STAGE_TICKS;
-						double[][] avg = {{401.96, 148.27}, {529.85, 219.79}, {689.71, 309.18}, {977.46, 470.09}, {2215.36, 1125.01}};
-						int xp = (int) Math.round(avg[boulder - 1][0] * 4 / total);
-						int pts = (int) Math.round(avg[boulder - 1][1] * 4 / total);
-						points += pts;
-						rec("xp", "delta", xp, "boulder", boulder);
-						rec("points", "delta", pts, "total", points);
-					}
 					if (--mineLeft <= 0)
 					{
-						rec("boulder_broken", "boulder", boulder);
-						if (boulder == 5)
-						{
-							points += 100;
-							rec("points", "delta", 100, "total", points);
-						}
 						coach.onBoulderBroken(boulder, o);
 						out.boulders = boulder;
 						if (boulder == 5)
@@ -235,8 +175,6 @@ public class CoachGameTest
 					int vent = i.spot.name().contains("_A_") ? 0 : i.spot.name().contains("_B_") ? 1 : 2;
 					checked[vent] = true;
 					out.checks++;
-					points += 50;
-					rec("points", "delta", 50, "total", points);
 					break;
 				}
 				case TAKE_ROCK:
@@ -250,14 +188,8 @@ public class CoachGameTest
 					{
 						rocks--;
 					}
-					rec("chamber", "from", chamber, "to", chamber ^ bit);
 					chamber ^= bit;
 					caps++;
-					if (caps <= 6)
-					{
-						points += 50;
-						rec("points", "delta", 50, "total", points);
-					}
 					if (i.action == CoachAction.FIX_CHAMBER)
 					{
 						out.fixes++;

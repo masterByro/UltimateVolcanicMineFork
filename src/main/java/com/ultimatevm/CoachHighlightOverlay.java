@@ -31,8 +31,6 @@ public class CoachHighlightOverlay extends Overlay
 	private MineLayout layout;
 	private volatile StrategyCoach.Instruction instruction;
 	private volatile int boulderNumber = 1;
-	// What the last frame drew, for the coach trace and the debug view.
-	private volatile String status = "nothing";
 
 	@Inject
 	CoachHighlightOverlay(Client client, UltimateVolcanicMineConfig config, BoulderHealthOverlay boulderHealthOverlay)
@@ -55,23 +53,12 @@ public class CoachHighlightOverlay extends Overlay
 		this.boulderNumber = boulderNumber;
 	}
 
-	/** What the last frame highlighted: the target, whether it was found and on screen, and where. */
-	String getStatus()
-	{
-		return status;
-	}
-
 	@Override
 	public Dimension render(Graphics2D graphics)
 	{
-		if (config.coachDebug())
-		{
-			drawSpotLabels(graphics);
-		}
 		StrategyCoach.Instruction shown = instruction;
 		if (!config.showGuide() || !config.coachHighlight() || shown == null)
 		{
-			status = "off";
 			return null;
 		}
 		Color color = CoachOverlay.colorFor(shown);
@@ -87,10 +74,8 @@ public class CoachHighlightOverlay extends Overlay
 			Shape boulder = boulderShape();
 			if (boulder == null)
 			{
-				status = "boulder " + boulderNumber + ": not tracked yet";
 				return null;
 			}
-			status = "boulder " + boulderNumber + ": on screen" + offsetText(boulderHealthOverlay.getBoulderLocation());
 			Color light = new Color(color.getRed(), color.getGreen(), color.getBlue(), 35);
 			Color edge = new Color(color.getRed(), color.getGreen(), color.getBlue(), 140);
 			drawShape(graphics, boulder, edge, light, 2);
@@ -114,7 +99,6 @@ public class CoachHighlightOverlay extends Overlay
 
 		if (shown.spot == null || layout == null)
 		{
-			status = "no target (" + shown.action + ")";
 			return null;
 		}
 		TileObject object = shown.action == CoachAction.START && client.getLocalPlayer() != null
@@ -122,7 +106,6 @@ public class CoachHighlightOverlay extends Overlay
 			: layout.find(shown.spot);
 		if (object == null)
 		{
-			status = shown.spot + ": NOT FOUND" + (layout.westStairs() == null ? " (West stairs not seen)" : "");
 			return null;
 		}
 		Shape hull = null;
@@ -147,47 +130,12 @@ public class CoachHighlightOverlay extends Overlay
 		{
 			drawShape(graphics, tile, outline, fill);
 		}
-		status = shown.spot + " id " + object.getId() + (hull != null || tile != null ? ": on screen" : ": off screen")
-			+ offsetText(object.getWorldLocation());
 		Point text = object.getCanvasTextLocation(graphics, label, 150);
 		if (text != null)
 		{
 			OverlayUtil.renderTextLocation(graphics, text, label, outline);
 		}
 		return null;
-	}
-
-	/** Coach Debug: every spot the layout matched, labelled where it is. */
-	private void drawSpotLabels(Graphics2D graphics)
-	{
-		if (layout == null)
-		{
-			return;
-		}
-		for (MineLayout.Spot spot : MineLayout.Spot.values())
-		{
-			TileObject object = layout.find(spot);
-			if (object == null)
-			{
-				continue;
-			}
-			String text = spot.name().toLowerCase().replace('_', ' ');
-			Point at = object.getCanvasTextLocation(graphics, text, 60);
-			if (at != null)
-			{
-				OverlayUtil.renderTextLocation(graphics, at, text, Color.YELLOW);
-			}
-		}
-	}
-
-	private String offsetText(net.runelite.api.coords.WorldPoint point)
-	{
-		net.runelite.api.coords.WorldPoint origin = layout == null ? null : layout.westStairs();
-		if (point == null || origin == null)
-		{
-			return "";
-		}
-		return " at (" + (point.getX() - origin.getX()) + "," + (point.getY() - origin.getY()) + ") from the West stairs";
 	}
 
 	private static void drawShape(Graphics2D graphics, Shape shape, Color outline, Color fill)
