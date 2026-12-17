@@ -433,31 +433,6 @@ final class StrategyCoach implements Coach
 		return bouldersBroken;
 	}
 
-	private static String clock(double now)
-	{
-		int remaining = (int) Math.max(0, Math.round(600 - now));
-		return String.format(Locale.ROOT, "%d:%02d", remaining / 60, remaining % 60);
-	}
-
-	private String describe(Task task)
-	{
-		String name = task.getClass().getSimpleName().replace("Task", "");
-		if (task instanceof ChamberTask)
-		{
-			ChamberTask t = (ChamberTask) task;
-			name += " " + VENT[t.vent] + (t.cap ? " (cap)" : "");
-		}
-		else if (task instanceof CheckTask)
-		{
-			name += " " + VENT[((CheckTask) task).vent];
-		}
-		else if (task instanceof RockTask)
-		{
-			name += " " + VENT[((RockTask) task).pile];
-		}
-		return name + (task.why == null ? "" : " - " + task.why);
-	}
-
 	/** Someone left early with the mine still scaled to the starting team: leave too. */
 	@Override
 	public void onMineScaled()
