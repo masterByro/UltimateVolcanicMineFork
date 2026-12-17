@@ -148,7 +148,7 @@ public interface UltimateVolcanicMineConfig extends Config
 	@ConfigItem(
 			keyName = "showBoulderHealth",
 			name = "Show Boulder Health",
-			description = "Displays the boulder's remaining HP above the boulder (estimated for teammates' mining in a team)",
+			description = "Shows the boulder's remaining HP above it",
 			position = 9,
 			section = display
 	)
@@ -159,7 +159,7 @@ public interface UltimateVolcanicMineConfig extends Config
 
 	@ConfigSection(
 			name = "Strategy Coach",
-			description = "Step-by-step guidance from the simulator's best strategy - solo, or either role of the duo strategy",
+			description = "Step-by-step guidance for solo and duo games",
 			position = 1,
 			closedByDefault = false
 	)
@@ -167,7 +167,7 @@ public interface UltimateVolcanicMineConfig extends Config
 	@ConfigItem(
 			keyName = "showGuide",
 			name = "Show Coach",
-			description = "Always shows the next thing to do: mine a boulder, check a vent, fix or cap a chamber, take a rock, leave or teleport",
+			description = "Shows the next step to take",
 			position = 0,
 			section = strategyCoach
 	)
@@ -178,7 +178,7 @@ public interface UltimateVolcanicMineConfig extends Config
 	@ConfigItem(
 			keyName = "coachTeam",
 			name = "Team & Role",
-			description = "Solo, or a duo and which role you play. Duo: West comes down the West stairs, takes the A rock, checks A (fixing it if it's heading away) and B, and mines B1-B3 from the west. "
+			description = "Solo, or your role in a duo (West or East)"
 				+ "Duo: East comes down the East stairs, mines B1-B3 from the east and does the C/B check run around 5:00. Each player picks their own role; a solo game is always coached solo",
 			position = 1,
 			section = strategyCoach
@@ -190,7 +190,7 @@ public interface UltimateVolcanicMineConfig extends Config
 	@ConfigItem(
 			keyName = "coachHighlight",
 			name = "Highlights",
-			description = "Highlights in the mine the boulder, vent, chamber, rock or staircase the coach's step is about",
+			description = "Highlights the spot the current step is about",
 			position = 2,
 			section = strategyCoach
 	)
@@ -201,7 +201,7 @@ public interface UltimateVolcanicMineConfig extends Config
 	@ConfigItem(
 			keyName = "coachPath",
 			name = "Route Tiles",
-			description = "Draws the route for the coach's step as tiles (green) and the next step's (light orange); lava tiles, where you build a platform, are stronger",
+			description = "Draws the route to the current and next step",
 			position = 3,
 			section = strategyCoach
 	)
@@ -223,7 +223,7 @@ public interface UltimateVolcanicMineConfig extends Config
 	@ConfigItem(
 			keyName = "guideConsoleOutput",
 			name = "Decisions in Chat",
-			description = "Print the coach's decisions (and the chances behind them) to the game chat and console",
+			description = "Prints the coach's decisions to the chat and console",
 			position = 5,
 			section = strategyCoach
 	)
