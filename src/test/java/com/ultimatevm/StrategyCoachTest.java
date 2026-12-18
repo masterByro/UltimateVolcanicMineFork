@@ -633,6 +633,22 @@ public class StrategyCoachTest
 	}
 
 	@Test
+	public void afterUnblockingCFromTheSouthTheWayBackGoesWestFromThere()
+	{
+		CoachPaths paths = CoachPaths.load();
+		for (String to : new String[]{"B2", "B chamber", "B rock"})
+		{
+			// Unblocked from the chamber's south tile (up from the C vent): west along y = -5.
+			int[][] route = paths.route("C chamber", to, 27, -5, true);
+			assertEquals(to, -5, route[0][1]);
+			assertEquals(to, -5, route[5][1]);
+			// Fixed from the west tile (via the C rock), unchanged: west along y = -2.
+			int[][] viaRock = paths.route("C chamber", to, 27, -2, true);
+			assertEquals(to, -2, viaRock[viaRock.length > 5 ? 4 : 0][1]);
+		}
+	}
+
+	@Test
 	public void theCapsRouteGoesFromTheRockToTheChamber()
 	{
 		// Standing at the B rock: the route to the B chamber is the couple of tiles between them.
