@@ -218,7 +218,7 @@ public interface UltimateVolcanicMineConfig extends Config
 	)
 	default boolean coachChat()
 	{
-		return true;
+		return false;
 	}
 	@ConfigItem(
 			keyName = "guideConsoleOutput",
