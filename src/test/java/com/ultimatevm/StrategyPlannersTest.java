@@ -103,13 +103,17 @@ public class StrategyPlannersTest
 	@Test
 	public void shortOfTimeAfterB4ChecksOnlyBThenGoesStraightToB5()
 	{
-		// B4 done at 2:43 left (437 s), the mine safe: both vent checks would leave B5 unfinished, the B
+		// B4 done at 2:49 left (431 s), the mine safe: both vent checks would leave B5 unfinished, the B
 		// check alone wouldn't.
-		StrategyPredictor safe = predictor(2, 100, 440, new int[]{50, 50, 50});
-		assertEquals(HalfTwoPlanner.VentChecks.B_ONLY, HalfTwoPlanner.ventChecksBeforeB5(safe, 440, 437, false));
+		StrategyPredictor safe = predictor(2, 100, 434, new int[]{50, 50, 50});
+		assertEquals(HalfTwoPlanner.VentChecks.B_ONLY, HalfTwoPlanner.ventChecksBeforeB5(safe, 434, 431, false));
 		// With time to spare (B4 done at 6:10 left), both checks are made as usual.
 		StrategyPredictor early = predictor(2, 100, 233, new int[]{50, 50, 50});
 		assertEquals(HalfTwoPlanner.VentChecks.C_AND_B, HalfTwoPlanner.ventChecksBeforeB5(early, 233, 230, false));
+		// A recorded game (18 Dec): B4 broke at 2:56 left, the B fix made by 2:46. Checking C and B left
+		// B5 on 2 HP at the last moment to leave; walked and mined as played, only B fits.
+		StrategyPredictor played = predictor(2, 100, 434, new int[]{50, 50, 50});
+		assertEquals(HalfTwoPlanner.VentChecks.B_ONLY, HalfTwoPlanner.ventChecksBeforeB5(played, 433.8, 423.6, false));
 		// As time runs short: C and B, then B only (once C no longer fits), then straight to B5.
 		List<HalfTwoPlanner.VentChecks> seen = new ArrayList<>();
 		// (Once even B5 alone can't be finished, it falls back to both checks as before: not tested here.)

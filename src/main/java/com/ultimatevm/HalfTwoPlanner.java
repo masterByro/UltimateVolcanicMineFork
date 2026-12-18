@@ -38,6 +38,12 @@ final class HalfTwoPlanner
 	static final double B_CHAMBER_TO_E_STAIR = 6, B4_TO_E_STAIR = 6, B5_TO_E_STAIR = 31, CLIMB = 3, LOBBY_EXIT = 20;
 	static final double B3_TO_B4_ROLL = 26, B4_TO_B5_ROLL = 32, B_CHAMBER_TO_B4 = 2;
 	static final double B5_SECONDS = 105.65;
+	// The coach-only vent-check rule before B5 times the walk and B5 as played (17 recorded solo games,
+	// 2 and 18 Dec): each leg is a few ticks slower than the simulator's, and B5 takes 183 ticks, not
+	// 176. With the simulator's times it would check C and B and then run out of time to finish B5.
+	// Legs not played yet (B chamber to the B vent, from the C chamber) keep the simulator's times.
+	static final double PLAYED_B_CHAMBER_TO_C_VENT = 20, PLAYED_C_VENT_TO_B_VENT = 14, PLAYED_B_VENT_TO_B5 = 12;
+	static final double PLAYED_B5_SECONDS = 183 * TICK;
 
 	static final double EXIT_NEAR_B_CHAMBER = exitSeconds(6);
 	static final double EXIT_C_VENT_LEG = exitSeconds(24);
@@ -152,8 +158,9 @@ final class HalfTwoPlanner
 	 */
 	static VentChecks ventChecksBeforeB5(StrategyPredictor predictor, double now, double b4Done, boolean cFixedOnTheWay)
 	{
-		double checked = (cFixedOnTheWay ? C_CHAMBER_TO_C_VENT : B_CHAMBER_TO_C_VENT) + VENT_CHECK + C_VENT_TO_B_VENT + VENT_CHECK + B_VENT_TO_B5;
-		double bOnly = (cFixedOnTheWay ? C_CHAMBER_TO_B_VENT : B_CHAMBER_TO_B_VENT) + VENT_CHECK + B_VENT_TO_B5;
+		double checked = (cFixedOnTheWay ? C_CHAMBER_TO_C_VENT : PLAYED_B_CHAMBER_TO_C_VENT) + VENT_CHECK + PLAYED_C_VENT_TO_B_VENT
+			+ VENT_CHECK + PLAYED_B_VENT_TO_B5;
+		double bOnly = (cFixedOnTheWay ? C_CHAMBER_TO_B_VENT : B_CHAMBER_TO_B_VENT) + VENT_CHECK + PLAYED_B_VENT_TO_B5;
 		double direct = cFixedOnTheWay ? C_CHAMBER_TO_B5_DIRECT : B_CHAMBER_TO_B5;
 		if (fitsB5(now, b4Done, checked))
 		{
@@ -170,11 +177,11 @@ final class HalfTwoPlanner
 		return VentChecks.C_AND_B;
 	}
 
-	/** Whether, walking this many ticks to B5 from now, B5 is finished with you out by 10:00. */
+	/** Whether, walking this many ticks to B5 from now, B5 is finished (as played) with you out by 10:00. */
 	private static boolean fitsB5(double now, double b4Done, double ticksToB5)
 	{
 		double b5Ready = b4Done + B4_TO_B5_ROLL * TICK;
-		return Math.max(now + ticksToB5 * TICK, b5Ready) + B5_SECONDS + EXIT_FAR <= GAME_END;
+		return Math.max(now + ticksToB5 * TICK, b5Ready) + PLAYED_B5_SECONDS + EXIT_FAR <= GAME_END;
 	}
 
 	/**
