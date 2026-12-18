@@ -361,13 +361,15 @@ final class HalfTwoPlanner
 	}
 
 	/** At the B chamber at the end: whether one more cap fits (paid caps, 9:30, the predictor). */
-	static boolean anotherEndCap(StrategyPredictor predictor, double now, int capsMade, boolean blocked, boolean rockInHand)
+	static boolean anotherEndCap(StrategyPredictor predictor, double now, int capsMade, boolean blocked, boolean rockInHand,
+		boolean rockAtPile)
 	{
-		if (capsMade >= MAX_CAPS || (!blocked && !rockInHand))
+		if (capsMade >= MAX_CAPS || (!blocked && !rockInHand && !rockAtPile))
 		{
 			return false;
 		}
-		double ticks = blocked ? UNBLOCK : BLOCK;
+		// A block with no rock in hand fetches the B pile's, beside the chamber.
+		double ticks = blocked ? UNBLOCK : BLOCK + (rockInHand ? 0 : B_ROCK_FETCH);
 		if (now + ticks * TICK > CAP_CUTOFF + 1e-9)
 		{
 			return false;

@@ -308,7 +308,7 @@ final class StrategyCoach implements Coach
 		boolean done(Observation o)
 		{
 			boolean blocked = (o.chamberStatus & 2) != 0;
-			return !HalfTwoPlanner.anotherEndCap(predictorFor(o), o.now, o.capsMade, blocked, o.rocksInHand > 0);
+			return !HalfTwoPlanner.anotherEndCap(predictorFor(o), o.now, o.capsMade, blocked, o.rocksInHand > 0, o.rockAvailable[1]);
 		}
 
 		@Override
@@ -789,13 +789,8 @@ final class StrategyCoach implements Coach
 	private void afterB4(Observation o)
 	{
 		b4Done = o.now;
-		// The rock is only taken now for caps. A fix that blocks a chamber sends you for that chamber's
-		// own rock once it's decided (the piles are always there), so it's never taken just in case.
-		boolean rockUseful = o.capsMade < HalfTwoPlanner.MAX_CAPS;
-		if (o.rocksInHand <= 0 && rockUseful)
-		{
-			tasks.add(new RockTask(1, "for the B chamber"));
-		}
+		// No rock is taken just in case: a cap or fix that blocks a chamber sends you for that chamber's
+		// rock when it comes (the pile is beside the chamber, so it costs the same then as now).
 		DecideTask atChamber = new DecideTask(obs ->
 		{
 			List<Task> next = new ArrayList<>();
@@ -840,7 +835,7 @@ final class StrategyCoach implements Coach
 		{
 			out = new ChamberTask(1, false, null).instruction(o).text;
 		}
-		else if (HalfTwoPlanner.capNowBecauseB5FinishesLate(o.now, b4Done) && o.rocksInHand > 0 && o.capsMade + 2 <= HalfTwoPlanner.MAX_CAPS)
+		else if (HalfTwoPlanner.capNowBecauseB5FinishesLate(o.now, b4Done) && (o.rocksInHand > 0 || o.rockAvailable[1]) && o.capsMade + 2 <= HalfTwoPlanner.MAX_CAPS)
 		{
 			out = new ChamberTask(1, true, null).instruction(o).text;
 		}
@@ -884,7 +879,8 @@ final class StrategyCoach implements Coach
 		boolean late = HalfTwoPlanner.capNowBecauseB5FinishesLate(o.now, b4Done);
 		if (late)
 		{
-			int rocks = o.rocksInHand;
+			// Each pair of caps blocks once: a rock in hand, or the B pile's (taken when the block comes).
+			int rocks = o.rocksInHand + (o.rockAvailable[1] ? 1 : 0);
 			int caps = o.capsMade;
 			while (rocks > 0 && caps + 2 <= HalfTwoPlanner.MAX_CAPS)
 			{
@@ -1248,7 +1244,14 @@ final class StrategyCoach implements Coach
 			case 2:
 				return o.capsMade < HalfTwoPlanner.MAX_CAPS || o.rocksInHand <= 0 ? "Take the B rock" : "Mine boulder 4";
 			case 3:
-				return o.rocksInHand <= 0 ? "Take the B rock" : UNKNOWN_NEXT;
+			{
+				// What the B-chamber decisions will give once B4 breaks (worked out with B4's expected finish).
+				double was = b4Done;
+				b4Done = o.now + Math.max(0, o.boulderSecondsRemaining);
+				String next = previewAtBChamber(o);
+				b4Done = was;
+				return next != null ? next : UNKNOWN_NEXT;
+			}
 			case 4:
 				return headedToB5 ? afterB5Preview(o) : UNKNOWN_NEXT;
 			default:
