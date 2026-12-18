@@ -113,7 +113,9 @@ public class VentStatusOverlayOverride
 
 	/**
 	 * The values still possible for an unchecked vent, from the vent inference: one or two ranges
-	 * (e.g. "30-33 67-70%"), or the overall span if the possibilities are more scattered.
+	 * (e.g. "30-33 67-70%"), or the overall span if the possibilities are more scattered. Gaps of
+	 * up to {@link #IGNORED_GAP} values are shown as part of the range (single ruled-out values
+	 * would otherwise make the display flick between two ranges and one).
 	 */
 	private String formatInferredValues(int ventIndex)
 	{
@@ -125,13 +127,23 @@ public class VentStatusOverlayOverride
 		return formatValueRanges(values);
 	}
 
+	static final int IGNORED_GAP = 2;
+
 	static String formatValueRanges(java.util.BitSet values)
 	{
 		java.util.List<int[]> runs = new java.util.ArrayList<>();
 		for (int start = values.nextSetBit(0); start >= 0; )
 		{
 			int end = values.nextClearBit(start) - 1;
-			runs.add(new int[]{start, end});
+			int[] last = runs.isEmpty() ? null : runs.get(runs.size() - 1);
+			if (last != null && start - last[1] - 1 <= IGNORED_GAP)
+			{
+				last[1] = end;
+			}
+			else
+			{
+				runs.add(new int[]{start, end});
+			}
 			start = values.nextSetBit(end + 1);
 		}
 		if (runs.size() > 2)

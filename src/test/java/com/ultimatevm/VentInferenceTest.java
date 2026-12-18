@@ -316,4 +316,24 @@ public class VentInferenceTest
 		scattered.set(30);
 		assertEquals("10-30%", VentStatusOverlayOverride.formatValueRanges(scattered));
 	}
+
+	@Test
+	public void smallGapsDoNotSplitARange()
+	{
+		// B in a recorded game: 40-60, 62, 64-86 (61 and 63 ruled out) reads as one range.
+		BitSet values = new BitSet();
+		values.set(40, 61);
+		values.set(62);
+		values.set(64, 87);
+		assertEquals("40-86%", VentStatusOverlayOverride.formatValueRanges(values));
+		// A gap of 2 is still part of the range; a gap of 3 splits it.
+		BitSet two = new BitSet();
+		two.set(10, 20);
+		two.set(22, 30);
+		assertEquals("10-29%", VentStatusOverlayOverride.formatValueRanges(two));
+		BitSet three = new BitSet();
+		three.set(10, 20);
+		three.set(23, 30);
+		assertEquals("10-19% 23-29%", VentStatusOverlayOverride.formatValueRanges(three));
+	}
 }
