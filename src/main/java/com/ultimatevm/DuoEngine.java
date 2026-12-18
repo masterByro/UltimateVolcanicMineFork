@@ -274,6 +274,8 @@ final class DuoEngine
 	boolean h2ChecksPending;
 	Boolean cPre;                 // null: not decided; false: skipped; true: under way
 	boolean teleported;
+	// The players half 1's teleport sent out (by pid), to bring back if it's called off.
+	private final boolean[] teleportSent = new boolean[2];
 	Integer dNow;                 // the last predicted blow-up (leave times are worked back from it)
 	double roll0;
 	/** Decisions and events, for the coach's notes. */
@@ -1239,6 +1241,57 @@ final class DuoEngine
 		note("P" + p.pid + " leaves");
 	}
 
+	/**
+	 * Half 1's teleport is still due: before 5:00 and B3, with the blow-up still likely (or not
+	 * known: too many vents still possible).
+	 */
+	boolean teleportStillDue()
+	{
+		if (t >= RESET_TIME || boulder >= 3)
+		{
+			return false;
+		}
+		StrategyPredictor pr = world.predictor();
+		return pr == null || pr.deathTime(RESET_TIME, TELEPORT_RISK) != null;
+	}
+
+	/**
+	 * Calls off half 1's teleport (the mine is safe enough again, or it's 5:00): the players it sent
+	 * out go back to mining their boulder. In the game nobody has left (a player who has is seen
+	 * leaving the mine after this).
+	 */
+	void cancelTeleport(String why)
+	{
+		if (!teleported)
+		{
+			return;
+		}
+		note("teleport called off: " + why);
+		teleported = false;
+		for (Player p : players)
+		{
+			if (!teleportSent[p.pid])
+			{
+				continue;
+			}
+			teleportSent[p.pid] = false;
+			p.exiting = false;
+			p.outAt = null;
+			p.leaveAt = null;
+			p.mining = false;
+			p.trip = null;
+			p.busyUntil = t;
+			List<Step> s = new ArrayList<>();
+			if (!p.node.equals(bnode(p)))
+			{
+				s.add(Step.of("go", bnode(p)));
+			}
+			s.add(new Step("mine"));
+			p.steps = s;
+		}
+		setLeaveTimes();
+	}
+
 	void teleportAll(String why)
 	{
 		note("teleport: " + why);
@@ -1247,6 +1300,7 @@ final class DuoEngine
 		{
 			if (p.active())
 			{
+				teleportSent[p.pid] = true;
 				p.mining = false;
 				p.trip = null;
 				List<Step> s = new ArrayList<>();

@@ -329,6 +329,9 @@ final class StrategyCoach implements Coach
 	private final boolean[] detourDone = new boolean[3];
 	private boolean bCheckedHalf1;
 	private boolean teleport;
+	// What the teleport was last checked against (it's checked again when any of it changes).
+	private int teleportCheckedChamber = -1;
+	private int[] teleportCheckedVents;
 	private boolean leaving;
 	private String leaveReason;
 	private boolean mineScaled;
@@ -391,6 +394,8 @@ final class StrategyCoach implements Coach
 		java.util.Arrays.fill(detourDone, false);
 		bCheckedHalf1 = false;
 		teleport = false;
+		teleportCheckedChamber = -1;
+		teleportCheckedVents = null;
 		leaving = false;
 		leaveReason = null;
 		mineScaled = false;
@@ -713,6 +718,8 @@ final class StrategyCoach implements Coach
 		if (decision.plan == HalfOnePlanner.Plan.TELEPORT)
 		{
 			teleport = true;
+			teleportCheckedChamber = -1;
+			teleportCheckedVents = null;
 			tasks.clear();
 			note(now, "Teleport: no plan keeps the mine from blowing up before 5:00");
 			return;
@@ -1265,12 +1272,61 @@ final class StrategyCoach implements Coach
 		return a;
 	}
 
+	/**
+	 * A teleport stands only while the mine is still likely to blow up before 5:00. It's checked
+	 * again whenever stability updates, a chamber flips or a vent is seen (a fix, a check, a
+	 * teammate's fix or an earthquake can make the mine safe), and called off at 5:00.
+	 */
+	private void checkTeleport(Observation o)
+	{
+		if (o.now >= RESET_TIME)
+		{
+			callOffTeleport(o.now, "it's 5:00, so the half-1 teleport no longer applies");
+			return;
+		}
+		boolean changed = o.stabilityUpdate || o.chamberStatus != teleportCheckedChamber
+			|| !java.util.Arrays.equals(o.rawVents, teleportCheckedVents);
+		if (!changed)
+		{
+			return;
+		}
+		teleportCheckedChamber = o.chamberStatus;
+		teleportCheckedVents = o.rawVents == null ? null : o.rawVents.clone();
+		StrategyPredictor p = predictorFor(o);
+		if (p == null || p.isEmpty())
+		{
+			return;
+		}
+		double now = o.now;
+		later(() -> p.deathRate(RESET_TIME), rate ->
+		{
+			if (teleport && rate <= HalfOnePlanner.TELEPORT_RISK)
+			{
+				callOffTeleport(now, "the no-fix blow-up chance before 5:00 is down to " + percent(rate));
+			}
+		});
+	}
+
+	private void callOffTeleport(double now, String why)
+	{
+		teleport = false;
+		plan = null;
+		teleportCheckedChamber = -1;
+		teleportCheckedVents = null;
+		note(now, "Teleport called off: " + why);
+	}
+
 	private Instruction compute(Observation o)
 	{
 		// Team games are coached with the solo strategy too (for now; it was tuned for solo).
 		if (mineScaled)
 		{
 			return leave("The mine is scaled to the starting team");
+		}
+		if (teleport)
+		{
+			checkTeleport(o);
+			applyFinishedWork();
 		}
 		if (teleport)
 		{

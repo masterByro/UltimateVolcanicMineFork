@@ -21,6 +21,12 @@ final class HalfOnePlanner
 	static final int RESET_TIME = 300;
 	static final double RISK_PER_SECOND = 0.001;
 	static final double TELEPORT_SECONDS = 120;
+	/**
+	 * A teleport is only chosen when doing nothing blows the mine up before 5:00 more often than this
+	 * (no fix is accepted up to the 120 s a teleport costs x the risk per second), so a teleport is
+	 * called off once the no-fix chance is back down to it.
+	 */
+	static final double TELEPORT_RISK = RISK_PER_SECOND * TELEPORT_SECONDS;
 	/** A vent check's 50 points in seconds of play (routes that include one rank that much cheaper). */
 	static final double CHECK_CREDIT_SECONDS = 50 * 3.8 * 1.025 / (96_400.0 / 3600);
 	static final double STAGE_SECONDS = 71.01;

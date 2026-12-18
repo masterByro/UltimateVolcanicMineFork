@@ -31,6 +31,9 @@ final class DuoCoach implements Coach
 	private DuoEngine engine;
 	private PluginWorld world;
 	private String lastPlace;
+	// What half 1's teleport was last checked against (it's checked again when any of it changes).
+	private int teleportCheckedChamber = -1;
+	private int[] teleportCheckedVents;
 	// The reset count this engine state belongs to.
 	private int appliedResets;
 
@@ -130,6 +133,8 @@ final class DuoCoach implements Coach
 		rockAfterPile = -1;
 		rockTrip = null;
 		rockTripWanted = false;
+		teleportCheckedChamber = -1;
+		teleportCheckedVents = null;
 	}
 
 	@Override
@@ -326,11 +331,38 @@ final class DuoCoach implements Coach
 		{
 			engine.onUpdate();
 		}
+		checkTeleport(o, update);
 		engine.step(o.now);
 		// Your rocks and caps are what the game shows (the engine counts its own as it goes).
 		mine.rocks = o.rocksInHand;
 		mine.caps = o.capsMade;
 		return instruction(o);
+	}
+
+	/**
+	 * Half 1's teleport stands only while the blow-up is still likely: checked again whenever
+	 * stability updates, a chamber flips or a vent is seen, and called off at 5:00.
+	 */
+	private void checkTeleport(StrategyCoach.Observation o, boolean update)
+	{
+		if (!engine.teleported)
+		{
+			return;
+		}
+		boolean changed = update || o.chamberStatus != teleportCheckedChamber
+			|| !java.util.Arrays.equals(o.rawVents, teleportCheckedVents);
+		if (o.now < DuoEngine.RESET_TIME && !changed)
+		{
+			return;
+		}
+		teleportCheckedChamber = o.chamberStatus;
+		teleportCheckedVents = o.rawVents == null ? null : o.rawVents.clone();
+		if (!engine.teleportStillDue())
+		{
+			engine.cancelTeleport(o.now >= DuoEngine.RESET_TIME ? "it's 5:00" : "the blow-up isn't likely any more");
+			teleportOut[0] = null;
+			teleportOut[1] = null;
+		}
 	}
 
 	/** The game seen by the engine: what the plugin observes, and confirmations of each action. */
