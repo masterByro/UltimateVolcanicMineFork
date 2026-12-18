@@ -33,6 +33,13 @@ public class StrategyCoachTest
 
 		Game(int[]... vents)
 		{
+			believe(vents);
+		}
+
+		/** The vents now believed possible (equally likely). */
+		void believe(int[]... vents)
+		{
+			candidates = new ArrayList<>();
 			Collections.addAll(candidates, vents);
 			weights = new double[vents.length];
 			java.util.Arrays.fill(weights, 1.0);
@@ -110,6 +117,65 @@ public class StrategyCoachTest
 		}
 	}
 
+	/** A calm game up to B4 breaking, with these vents believed possible after the reset. */
+	private static StrategyCoach.Instruction calmGameToB4Broken(Game g, int[]... afterReset)
+	{
+		g.stability = 60;
+		g.tick();
+		g.atBoulder = true;
+		g.update = true;
+		g.now = 45;
+		g.tick();
+		g.now = 100;
+		g.breakBoulder(1);
+		g.now = 180;
+		g.breakBoulder(2);
+		g.now = 270;
+		StrategyCoach.Instruction i = g.breakBoulder(3);
+		for (int guard = 0; i.action != CoachAction.MINE_BOULDER && guard < 10; guard++)
+		{
+			i = g.obey(i);
+		}
+		assertEquals("Mine boulder 4", i.text);
+		g.now = 370;
+		g.raw = new int[]{U, U, U};
+		g.believe(afterReset);
+		return g.breakBoulder(4);
+	}
+
+	@Test
+	public void theChecksBeforeB5DropOnceYouAreAtB5()
+	{
+		Game g = new Game(new int[]{50, 50, 50});
+		StrategyCoach.Instruction i = calmGameToB4Broken(g, new int[]{50, 50, 50}, new int[]{50, 52, 52});
+		assertEquals(CoachAction.TAKE_ROCK, i.action);
+		i = g.obey(i);
+		assertEquals(MineLayout.Spot.VENT_C_NORTH, i.spot);
+		// The B vent checked first (the C vent skipped): B isn't shown as still to do.
+		g.raw[1] = 50;
+		g.now += 3;
+		i = g.tick();
+		assertEquals(MineLayout.Spot.VENT_C_NORTH, i.spot);
+		assertFalse(i.next, i.next.startsWith("Check the B vent"));
+		// At B5: no going back for the C vent.
+		g.atBoulder = true;
+		g.now += 3;
+		i = g.tick();
+		assertEquals("Mine boulder 5", i.text);
+	}
+
+	@Test
+	public void aVentThePredictorKnowsIsNotCheckedOnADetour()
+	{
+		Game g = new Game(new int[]{50, 50, 50});
+		// Only B is in doubt after the reset: C is known without checking it.
+		StrategyCoach.Instruction i = calmGameToB4Broken(g, new int[]{50, 50, 50}, new int[]{50, 52, 50});
+		assertEquals(CoachAction.TAKE_ROCK, i.action);
+		assertEquals("Check the B vent", i.next);
+		i = g.obey(i);
+		assertEquals(MineLayout.Spot.VENT_B_NORTH, i.spot);
+	}
+
 	@Test
 	public void aCalmGameIsMineCheckCapAndLeave()
 	{
@@ -147,9 +213,11 @@ public class StrategyCoachTest
 		i = g.obey(i);
 		assertEquals("Mine boulder 4", i.text);
 
-		// After the reset (new vents, all at 50 here): B4 -> rock -> no B flip -> check C, B -> B5.
+		// After the reset (new vents near 50, B and C not yet pinned down): B4 -> rock -> no B flip ->
+		// check C, B -> B5.
 		g.now = 370;
 		g.raw = new int[]{U, U, U};
+		g.believe(new int[]{50, 50, 50}, new int[]{50, 52, 52});
 		i = g.breakBoulder(4);
 		assertEquals(CoachAction.TAKE_ROCK, i.action);
 		// What comes after the rock is known before it's taken.

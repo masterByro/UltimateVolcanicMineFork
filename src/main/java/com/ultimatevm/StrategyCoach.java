@@ -210,7 +210,12 @@ final class StrategyCoach implements Coach
 	private final class CheckTask extends Task
 	{
 		final int vent;
+		/** On a fix route that walks past the vent: a tick for 50 points, so it's made even when the value is known. */
 		boolean onTheWay;
+		/** One of the checks on the way to B5: moot once you're at B5 (going back costs more than it's worth). */
+		boolean beforeB5;
+		private int knownForVersion;
+		private Boolean known;
 
 		CheckTask(int vent, String why)
 		{
@@ -218,10 +223,36 @@ final class StrategyCoach implements Coach
 			this.why = why;
 		}
 
+		CheckTask beforeB5()
+		{
+			beforeB5 = true;
+			return this;
+		}
+
 		@Override
 		boolean done(Observation o)
 		{
-			return o.rawVents[vent] != VentRules.UNKNOWN;
+			if (o.rawVents[vent] != VentRules.UNKNOWN)
+			{
+				return true;
+			}
+			if (beforeB5 && o.boulderNumber == 5 && o.atBoulder)
+			{
+				return true;
+			}
+			// A detour to a vent the predictor has already pinned down tells you nothing new.
+			return !onTheWay && knownByPrediction(o);
+		}
+
+		private boolean knownByPrediction(Observation o)
+		{
+			if (known == null || knownForVersion != o.predictorVersion)
+			{
+				StrategyPredictor p = predictorFor(o);
+				known = p != null && p.isKnown(vent);
+				knownForVersion = o.predictorVersion;
+			}
+			return known;
 		}
 
 		@Override
@@ -771,8 +802,8 @@ final class StrategyCoach implements Coach
 			StrategyPredictor p = predictorFor(obs);
 			if (p == null)
 			{
-				next.add(new CheckTask(2, "then the B vent"));
-				next.add(new CheckTask(1, "decides the fix before B5"));
+				next.add(new CheckTask(2, "then the B vent").beforeB5());
+				next.add(new CheckTask(1, "decides the fix before B5").beforeB5());
 				next.add(bVentDecision());
 				return next;
 			}
@@ -794,7 +825,7 @@ final class StrategyCoach implements Coach
 	private String previewAtBChamber(Observation o)
 	{
 		long key = ((long) o.predictorVersion * 31 + o.chamberStatus) * 31 + o.rocksInHand + (long) Math.floor(o.now / 3) * 1_000_003L;
-		if (key == atChamberPreviewKey && atChamberPreview != null)
+		if (key == atChamberPreviewKey)
 		{
 			return atChamberPreview;
 		}
@@ -822,16 +853,20 @@ final class StrategyCoach implements Coach
 			}
 			else
 			{
+				// A vent already known (checked, or pinned down by the predictor) is skipped; with
+				// both known the B-vent decision comes straight away, so the next step isn't known yet.
+				boolean cKnown = o.rawVents[2] != VentRules.UNKNOWN || p.isKnown(2);
+				boolean bKnown = o.rawVents[1] != VentRules.UNKNOWN || p.isKnown(1);
 				switch (HalfTwoPlanner.ventChecksBeforeB5(p, o.now, b4Done, false))
 				{
 					case NONE:
 						out = "Mine boulder 5";
 						break;
 					case B_ONLY:
-						out = "Check the B vent";
+						out = bKnown ? null : "Check the B vent";
 						break;
 					default:
-						out = "Check the C vent";
+						out = !cKnown ? "Check the C vent" : bKnown ? null : "Check the B vent";
 				}
 			}
 		}
@@ -887,11 +922,11 @@ final class StrategyCoach implements Coach
 		}
 		if (checks == HalfTwoPlanner.VentChecks.C_AND_B)
 		{
-			CheckTask checkC = new CheckTask(2, "then the B vent");
+			CheckTask checkC = new CheckTask(2, "then the B vent").beforeB5();
 			checkC.exitSeconds = HalfTwoPlanner.EXIT_C_VENT_LEG;
 			next.add(checkC);
 		}
-		CheckTask checkB = new CheckTask(1, "decides the fix before B5");
+		CheckTask checkB = new CheckTask(1, "decides the fix before B5").beforeB5();
 		checkB.exitSeconds = HalfTwoPlanner.EXIT_B_VENT_LEG;
 		next.add(checkB);
 		next.add(bVentDecision());
@@ -1151,6 +1186,15 @@ final class StrategyCoach implements Coach
 			if (it.hasNext())
 			{
 				Task second = it.next();
+				// A check already made (or no longer needed) isn't shown as next.
+				while (second instanceof CheckTask && second.done(after) && it.hasNext())
+				{
+					second = it.next();
+				}
+				if (second instanceof CheckTask && second.done(after))
+				{
+					return defaultInstruction(o).text;
+				}
 				if (second instanceof DecideTask)
 				{
 					DecideTask d = (DecideTask) second;
