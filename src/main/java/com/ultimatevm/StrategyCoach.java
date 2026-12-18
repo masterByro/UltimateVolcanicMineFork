@@ -789,8 +789,8 @@ final class StrategyCoach implements Coach
 	private void afterB4(Observation o)
 	{
 		b4Done = o.now;
-		// No rock is taken just in case: a cap or fix that blocks a chamber sends you for that chamber's
-		// rock when it comes (the pile is beside the chamber, so it costs the same then as now).
+		// A fix that blocks a chamber sends you for that chamber's rock when it comes. The rock for the
+		// end caps is decided at the B chamber, once any B fix is done (see lateCapsAndC).
 		DecideTask atChamber = new DecideTask(obs ->
 		{
 			List<Task> next = new ArrayList<>();
@@ -838,6 +838,10 @@ final class StrategyCoach implements Coach
 		else if (HalfTwoPlanner.capNowBecauseB5FinishesLate(o.now, b4Done) && (o.rocksInHand > 0 || o.rockAvailable[1]) && o.capsMade + 2 <= HalfTwoPlanner.MAX_CAPS)
 		{
 			out = new ChamberTask(1, true, null).instruction(o).text;
+		}
+		else if (carryRockForEndCaps(o))
+		{
+			out = "Take the B rock";
 		}
 		else
 		{
@@ -889,6 +893,12 @@ final class StrategyCoach implements Coach
 				rocks--;
 				caps += 2;
 			}
+		}
+		else if (carryRockForEndCaps(o))
+		{
+			// The end caps need more blocks than the pile will have then (one rock): take one now, while
+			// at the chamber, so all 6 caps fit.
+			next.add(new RockTask(1, "for the caps after B5"));
 		}
 		boolean fixC4 = p != null && HalfTwoPlanner.fixCAfterB4(p, earlyFixC);
 		if (fixC4)
@@ -961,6 +971,22 @@ final class StrategyCoach implements Coach
 	 */
 	static boolean endCapsNeedARock(Observation o)
 	{
+		return endCapBlocks(o) > o.rocksInHand;
+	}
+
+	/**
+	 * Whether to carry a B rock from after B4 to the end caps: the caps still to make need more blocks
+	 * than the rocks in hand plus the one the pile will have after B5. (With fewer, the rock is taken
+	 * from the pile when the caps come: the same cost, and nothing is carried for nothing.)
+	 */
+	static boolean carryRockForEndCaps(Observation o)
+	{
+		return o.rockAvailable[1] && endCapBlocks(o) > o.rocksInHand + 1;
+	}
+
+	/** How many blocks (one rock each) the caps still to make (up to 6) include. */
+	static int endCapBlocks(Observation o)
+	{
 		boolean blocked = (o.chamberStatus & 2) != 0;
 		int blocks = 0;
 		for (int cap = o.capsMade; cap < HalfTwoPlanner.MAX_CAPS; cap++)
@@ -971,7 +997,7 @@ final class StrategyCoach implements Coach
 			}
 			blocked = !blocked;
 		}
-		return blocks > o.rocksInHand;
+		return blocks;
 	}
 
 	/** While mining B5: the first step after it (caps on the way out, or straight out). */

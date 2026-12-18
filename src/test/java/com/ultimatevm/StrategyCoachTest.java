@@ -148,7 +148,8 @@ public class StrategyCoachTest
 	{
 		Game g = new Game(new int[]{50, 50, 50});
 		StrategyCoach.Instruction i = calmGameToB4Broken(g, new int[]{50, 50, 50}, new int[]{50, 52, 52});
-		// No rock taken just in case: straight on to the checks.
+		assertEquals(CoachAction.TAKE_ROCK, i.action);
+		i = g.obey(i);
 		assertEquals(MineLayout.Spot.VENT_C_NORTH, i.spot);
 		// The B vent checked first (the C vent skipped): B isn't shown as still to do.
 		g.raw[1] = 50;
@@ -169,6 +170,9 @@ public class StrategyCoachTest
 		Game g = new Game(new int[]{50, 50, 50});
 		// Only B is in doubt after the reset: C is known without checking it.
 		StrategyCoach.Instruction i = calmGameToB4Broken(g, new int[]{50, 50, 50}, new int[]{50, 52, 50});
+		assertEquals(CoachAction.TAKE_ROCK, i.action);
+		assertEquals("Check the B vent", i.next);
+		i = g.obey(i);
 		assertEquals(MineLayout.Spot.VENT_B_NORTH, i.spot);
 	}
 
@@ -209,14 +213,16 @@ public class StrategyCoachTest
 		i = g.obey(i);
 		assertEquals("Mine boulder 4", i.text);
 
-		// After the reset (new vents near 50, B and C not yet pinned down): B4 -> no B flip -> check C,
-		// B -> B5. No rock is taken just in case (a cap or fix takes it when it comes).
+		// After the reset (new vents near 50, B and C not yet pinned down): B4 -> rock -> no B flip ->
+		// check C, B -> B5.
 		g.now = 370;
 		g.raw = new int[]{U, U, U};
 		g.believe(new int[]{50, 50, 50}, new int[]{50, 52, 52});
-		// While mining B4 the step after it is already known.
-		assertEquals("Check the C vent", g.tick().next);
 		i = g.breakBoulder(4);
+		assertEquals(CoachAction.TAKE_ROCK, i.action);
+		// What comes after the rock is known before it's taken.
+		assertEquals("Check the C vent", i.next);
+		i = g.obey(i);
 		assertEquals(CoachAction.CHECK_VENT, i.action);
 		assertEquals(MineLayout.Spot.VENT_C_NORTH, i.spot);
 		assertEquals("Check the B vent", i.next);
@@ -372,6 +378,27 @@ public class StrategyCoachTest
 		o.capsMade = 4;
 		o.rocksInHand = 0;
 		assertTrue(StrategyCoach.endCapsNeedARock(o));
+	}
+
+	@Test
+	public void aRockIsCarriedFromB4OnlyWhenTheEndCapsNeedMoreThanThePile()
+	{
+		StrategyCoach.Observation o = new StrategyCoach.Observation();
+		// 6 caps made: nothing to carry it for.
+		o.capsMade = 6;
+		assertFalse(StrategyCoach.carryRockForEndCaps(o));
+		// 4 made, B open: block, unblock - the pile's rock after B5 covers it.
+		o.capsMade = 4;
+		o.chamberStatus = 0;
+		assertFalse(StrategyCoach.carryRockForEndCaps(o));
+		// 1 made, B blocked (B just fixed): unblock, block, unblock, block, unblock - two blocks, the pile
+		// has one: carry one now.
+		o.capsMade = 1;
+		o.chamberStatus = 2;
+		assertTrue(StrategyCoach.carryRockForEndCaps(o));
+		// Already holding one: the pile's makes two.
+		o.rocksInHand = 1;
+		assertFalse(StrategyCoach.carryRockForEndCaps(o));
 	}
 
 	@Test
