@@ -548,6 +548,39 @@ public class StrategyCoachTest
 	}
 
 	@Test
+	public void fromB2sEastSideTheRouteToB3GoesUpTheX12Lane()
+	{
+		CoachPaths paths = CoachPaths.load();
+		for (int[] spot : new int[][]{{9, -18}, {10, -19}, {10, -22}, {10, -25}})
+		{
+			int[][] route = paths.route("B2", "B3", spot[0], spot[1]);
+			assertNotNull(route);
+			for (int[] tile : route)
+			{
+				if (tile[1] >= -12 && tile[1] <= -7)
+				{
+					assertEquals(java.util.Arrays.toString(spot) + " " + java.util.Arrays.toString(tile), 12, tile[0]);
+				}
+			}
+		}
+	}
+
+	@Test
+	public void theCChamberIsReachedOverTheRockLaneOnly()
+	{
+		// From anywhere around the B chamber (including north of it), the one bridge past the C rock.
+		CoachPaths paths = CoachPaths.load();
+		for (int[] spot : new int[][]{{12, 12}, {13, 14}, {12, 16}, {14, 16}})
+		{
+			int[][] route = paths.route("B chamber", "C chamber", spot[0], spot[1]);
+			assertNotNull(route);
+			int[] end = route[route.length - 1];
+			assertEquals(java.util.Arrays.toString(spot), 28, end[0]);
+			assertEquals(java.util.Arrays.toString(spot), -1, end[1]);
+		}
+	}
+
+	@Test
 	public void theCapsRouteGoesFromTheRockToTheChamber()
 	{
 		// Standing at the B rock: the route to the B chamber is the couple of tiles between them.

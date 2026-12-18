@@ -81,7 +81,7 @@ public class CoachPathOverlay extends Overlay
 		}
 		if (!key.equals(chosenFor) && client.getLocalPlayer() != null)
 		{
-			// Chosen once per step: the route starting nearest to where you are (yours first), and
+			// Chosen once per step: the route starting nearest to where you are (a set route first), and
 			// the next one from where that ends.
 			chosenFor = key;
 			WorldPoint me = client.getLocalPlayer().getWorldLocation();

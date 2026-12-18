@@ -669,7 +669,7 @@ public class UltimateVolcanicMinePlugin extends Plugin
 			&& Math.max(Math.abs(toWest[0][0] - dx), Math.abs(toWest[0][1] - dy)) <= 3;
 		if (routesFromHere)
 		{
-			exitWest = CoachPaths.ticks(toWest) < CoachPaths.ticks(toEast);
+			exitWest = coachPaths.ticks(toWest) < coachPaths.ticks(toEast);
 		}
 		else
 		{

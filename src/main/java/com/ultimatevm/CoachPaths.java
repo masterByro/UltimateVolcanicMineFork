@@ -13,45 +13,41 @@ import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * The stock routes between the places the coach sends the player (coach_paths.json, exported from
- * the simulator's map model by volcanicMine/map/export_coach_paths.py): tiles as offsets from the
- * West staircase, each with whether it's lava (a platform to build).
+ * The routes between the places the coach sends the player (coach_paths.json): fixed routes, set from
+ * the map and from walks of the mine, that never change with play. Tiles are offsets from the West
+ * staircase, each with whether it's lava (a platform to build).
  */
 @Slf4j
 final class CoachPaths
 {
-	/** One tile of a route: {dx, dy, lava (1/0), stood on (1/0)} from the West stairs. */
-	private final Map<String, int[][]> routes;
-	/** The player's own recorded routes for a leg, one per start spot they've used. */
-	private final Map<String, java.util.List<int[][]>> recorded;
-	/** The model's route from each side of a boulder (you can be mining it from any of them). */
-	private final Map<String, java.util.List<int[][]>> modelVariants;
+	/** Each leg's routes, one per start spot: {dx, dy, lava (1/0), stood on (1/0)} per tile. */
+	private final Map<String, java.util.List<int[][]>> routes;
+	/** The set routes (walked or set by hand): drawn from anywhere near their start, before any other. */
+	private final java.util.Set<int[][]> set;
 
-	private CoachPaths(Map<String, int[][]> routes, Map<String, java.util.List<int[][]>> recorded,
-		Map<String, java.util.List<int[][]>> modelVariants)
+	private CoachPaths(Map<String, java.util.List<int[][]>> routes, java.util.Set<int[][]> set)
 	{
 		this.routes = routes;
-		this.recorded = recorded;
-		this.modelVariants = modelVariants;
+		this.set = set;
 	}
 
 	// Each route's time in ticks (by identity), for choosing between staircases.
-	private static final Map<int[][], Double> TICKS = java.util.Collections.synchronizedMap(new java.util.IdentityHashMap<>());
+	private final Map<int[][], Double> ticks = new java.util.IdentityHashMap<>();
 
-	/** A route's walking time in ticks (as exported or recorded). */
-	static double ticks(int[][] route)
+	/** A route's walking time in ticks, or the most possible if unknown. */
+	double ticks(int[][] route)
 	{
-		Double t = route == null ? null : TICKS.get(route);
+		Double t = route == null ? null : ticks.get(route);
 		return t == null ? Double.MAX_VALUE : t;
 	}
 
-	/** Within this many tiles of the start of one of your recorded routes, yours is drawn. */
-	static final int OWN_ROUTE_START_TILES = 3;
+	/** Within this many tiles of a set route's start, it's drawn. */
+	static final int SET_ROUTE_START_TILES = 3;
 
 	/**
 	 * The route to draw from one place to another, for a player standing at (dx, dy) from the West
-	 * stairs: your recorded route starting there if there is one, otherwise whichever route (yours or
-	 * the model's) starts nearest to you. Null if there's no route.
+	 * stairs: the set route starting there if there is one, otherwise whichever route starts nearest to
+	 * you (equal starts: the first in the file). Null if there's no route.
 	 */
 	int[][] route(String from, String to, int dx, int dy)
 	{
@@ -59,41 +55,33 @@ final class CoachPaths
 		{
 			return null;
 		}
-		String key = from + "|" + to;
-		int[][] best = null;
-		int bestDistance = Integer.MAX_VALUE;
-		for (int[][] own : recorded.getOrDefault(key, Collections.emptyList()))
-		{
-			int d = startDistance(own, dx, dy);
-			if (d < bestDistance)
-			{
-				best = own;
-				bestDistance = d;
-			}
-		}
-		if (best != null && bestDistance <= OWN_ROUTE_START_TILES)
+		java.util.List<int[][]> leg = routes.getOrDefault(from + "|" + to, Collections.emptyList());
+		int[][] best = nearest(leg, dx, dy, true);
+		if (best != null && startDistance(best, dx, dy) <= SET_ROUTE_START_TILES)
 		{
 			return best;
 		}
-		// Not near the start of one of yours: the stock route starting nearest you. (A recorded route
-		// is never drawn from somewhere else - it might be a different leg filed under this one.)
-		java.util.List<int[][]> stock = new java.util.ArrayList<>(modelVariants.getOrDefault(key, Collections.emptyList()));
-		if (routes.containsKey(key))
+		return nearest(leg, dx, dy, false);
+	}
+
+	private int[][] nearest(java.util.List<int[][]> leg, int dx, int dy, boolean setOnly)
+	{
+		int[][] best = null;
+		int bestDistance = Integer.MAX_VALUE;
+		for (int[][] route : leg)
 		{
-			stock.add(routes.get(key));
-		}
-		int[][] chosen = null;
-		int chosenDistance = Integer.MAX_VALUE;
-		for (int[][] model : stock)
-		{
-			int d = startDistance(model, dx, dy);
-			if (d < chosenDistance)
+			if (setOnly && !set.contains(route))
 			{
-				chosen = model;
-				chosenDistance = d;
+				continue;
+			}
+			int d = startDistance(route, dx, dy);
+			if (d < bestDistance)
+			{
+				best = route;
+				bestDistance = d;
 			}
 		}
-		return chosen;
+		return best;
 	}
 
 	private static int startDistance(int[][] route, int dx, int dy)
@@ -108,32 +96,49 @@ final class CoachPaths
 			if (in == null)
 			{
 				log.warn("UVM Coach: coach_paths.json missing");
-				return new CoachPaths(Collections.emptyMap(), Collections.emptyMap(), Collections.emptyMap());
+				return new CoachPaths(Collections.emptyMap(), Collections.emptySet());
 			}
 			JsonObject root = new JsonParser().parse(new InputStreamReader(in, StandardCharsets.UTF_8)).getAsJsonObject();
-			Map<String, int[][]> routes = new HashMap<>();
+			Map<String, java.util.List<int[][]>> routes = new HashMap<>();
+			java.util.Set<int[][]> set = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+			CoachPaths paths = new CoachPaths(routes, set);
 			for (Map.Entry<String, JsonElement> e : root.getAsJsonObject("routes").entrySet())
 			{
-				routes.put(e.getKey(), tiles(e.getValue().getAsJsonObject()));
+				java.util.List<int[][]> leg = new java.util.ArrayList<>();
+				for (JsonElement v : e.getValue().getAsJsonArray())
+				{
+					JsonObject route = v.getAsJsonObject();
+					int[][] tiles = tiles(route);
+					if (route.has("ticks"))
+					{
+						paths.ticks.put(tiles, route.get("ticks").getAsDouble());
+					}
+					if (route.has("set") && route.get("set").getAsInt() == 1)
+					{
+						set.add(tiles);
+					}
+					leg.add(tiles);
+				}
+				routes.put(e.getKey(), leg);
 			}
-			return new CoachPaths(routes, lists(root, "variants"), lists(root, "modelVariants"));
+			return paths;
 		}
 		catch (Exception e)
 		{
 			log.warn("UVM Coach: could not read coach_paths.json", e);
-			return new CoachPaths(Collections.emptyMap(), Collections.emptyMap(), Collections.emptyMap());
+			return new CoachPaths(Collections.emptyMap(), Collections.emptySet());
 		}
 	}
 
 	/**
-	 * The tiles the player actually stands on (tile[3] = 1): as recorded, or for a stock route every
+	 * The tiles the player actually stands on (tile[3] = 1): as given for a walked route, otherwise every
 	 * second land tile (running covers 2 a tick), every lava tile (each platform is stepped onto) and
 	 * the last tile.
 	 */
 	static void markStoodOn(int[][] route)
 	{
-		boolean recorded = route.length > 0 && route[0][3] >= 0;
-		if (recorded)
+		boolean given = route.length > 0 && route[0][3] >= 0;
+		if (given)
 		{
 			route[route.length - 1][3] = 1;
 			return;
@@ -150,32 +155,15 @@ final class CoachPaths
 		}
 	}
 
-	/** The model's route from one place to another (names as in the export), or null. */
+	/** The leg's first route (any one, for checking a leg has a route), or null. */
 	int[][] route(String from, String to)
 	{
 		if (from == null || to == null || from.equals(to))
 		{
 			return null;
 		}
-		return routes.get(from + "|" + to);
-	}
-
-	private static Map<String, java.util.List<int[][]>> lists(JsonObject root, String name)
-	{
-		Map<String, java.util.List<int[][]>> out = new HashMap<>();
-		if (root.has(name))
-		{
-			for (Map.Entry<String, JsonElement> e : root.getAsJsonObject(name).entrySet())
-			{
-				java.util.List<int[][]> list = new java.util.ArrayList<>();
-				for (JsonElement v : e.getValue().getAsJsonArray())
-				{
-					list.add(tiles(v.getAsJsonObject()));
-				}
-				out.put(e.getKey(), list);
-			}
-		}
-		return out;
+		java.util.List<int[][]> leg = routes.get(from + "|" + to);
+		return leg == null || leg.isEmpty() ? null : leg.get(0);
 	}
 
 	private static int[][] tiles(JsonObject route)
@@ -188,10 +176,6 @@ final class CoachPaths
 			out[i] = new int[]{t.get(0).getAsInt(), t.get(1).getAsInt(), t.get(2).getAsInt(), t.size() > 3 ? t.get(3).getAsInt() : -1};
 		}
 		markStoodOn(out);
-		if (route.has("ticks"))
-		{
-			TICKS.put(out, route.get("ticks").getAsDouble());
-		}
 		return out;
 	}
 
