@@ -721,7 +721,7 @@ public class UltimateVolcanicMinePlugin extends Plugin
 		instruction = nearestExit(instruction);
 		coachOverlay.setInstruction(instruction);
 		coachHighlightOverlay.setInstruction(instruction, boulderHealthOverlay.getCurrentBoulderNumber());
-		coachPathOverlay.setInstruction(instruction);
+		coachPathOverlay.setInstruction(instruction, estimatedTimeRemaining > 500);
 		for (String line : coach.takeLog())
 		{
 			if (config.guideConsoleOutput())

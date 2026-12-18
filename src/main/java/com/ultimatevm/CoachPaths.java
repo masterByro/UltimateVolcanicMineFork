@@ -24,6 +24,8 @@ final class CoachPaths
 	private final Map<String, java.util.List<int[][]>> routes;
 	/** The set routes (walked or set by hand): drawn from anywhere near their start, before any other. */
 	private final java.util.Set<int[][]> set;
+	/** Routes for the first half only (before 5:00), e.g. after fixing C from the south at the start. */
+	private final java.util.Set<int[][]> firstHalfOnly = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
 
 	private CoachPaths(Map<String, java.util.List<int[][]>> routes, java.util.Set<int[][]> set)
 	{
@@ -51,11 +53,22 @@ final class CoachPaths
 	 */
 	int[][] route(String from, String to, int dx, int dy)
 	{
+		return route(from, to, dx, dy, false);
+	}
+
+	/** As {@link #route(String, String, int, int)}, with the first half's own routes before 5:00. */
+	int[][] route(String from, String to, int dx, int dy, boolean firstHalf)
+	{
 		if (from == null || to == null || from.equals(to))
 		{
 			return null;
 		}
 		java.util.List<int[][]> leg = routes.getOrDefault(from + "|" + to, Collections.emptyList());
+		if (!firstHalf && !firstHalfOnly.isEmpty())
+		{
+			leg = new java.util.ArrayList<>(leg);
+			leg.removeIf(firstHalfOnly::contains);
+		}
 		int[][] best = nearest(leg, dx, dy, true);
 		if (best != null && startDistance(best, dx, dy) <= SET_ROUTE_START_TILES)
 		{
@@ -116,6 +129,10 @@ final class CoachPaths
 					if (route.has("set") && route.get("set").getAsInt() == 1)
 					{
 						set.add(tiles);
+					}
+					if (route.has("half") && route.get("half").getAsInt() == 1)
+					{
+						paths.firstHalfOnly.add(tiles);
 					}
 					leg.add(tiles);
 				}

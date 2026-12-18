@@ -30,6 +30,7 @@ public class CoachPathOverlay extends Overlay
 	private MineLayout layout;
 	private CoachPaths paths;
 	private volatile StrategyCoach.Instruction instruction;
+	private volatile boolean firstHalf;
 	// The routes chosen for this step, from where the player was standing when it began.
 	private String chosenFor;
 	private int[][] currentRoute;
@@ -52,6 +53,13 @@ public class CoachPathOverlay extends Overlay
 
 	void setInstruction(StrategyCoach.Instruction instruction)
 	{
+		setInstruction(instruction, false);
+	}
+
+	/** The step to draw, and whether it's before 5:00 (some routes are the first half's own). */
+	void setInstruction(StrategyCoach.Instruction instruction, boolean firstHalf)
+	{
+		this.firstHalf = firstHalf;
 		this.instruction = instruction;
 		if (instruction == null)
 		{
@@ -87,14 +95,14 @@ public class CoachPathOverlay extends Overlay
 			WorldPoint me = client.getLocalPlayer().getWorldLocation();
 			int dx = me.getX() - origin.getX();
 			int dy = me.getY() - origin.getY();
-			currentRoute = paths.route(shown.from, shown.place, dx, dy);
+			currentRoute = paths.route(shown.from, shown.place, dx, dy, firstHalf);
 			if (currentRoute != null && currentRoute.length > 0)
 			{
 				int[] end = currentRoute[currentRoute.length - 1];
 				dx = end[0];
 				dy = end[1];
 			}
-			nextRoute = paths.route(shown.place, shown.nextPlace, dx, dy);
+			nextRoute = paths.route(shown.place, shown.nextPlace, dx, dy, firstHalf);
 		}
 		// Mining the boulder: you're there (maybe from another side than the route ends) - no green route.
 		boolean mining = shown.action == CoachAction.MINE_BOULDER && client.getLocalPlayer() != null

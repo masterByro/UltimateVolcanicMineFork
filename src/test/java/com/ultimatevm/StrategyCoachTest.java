@@ -602,6 +602,37 @@ public class StrategyCoachTest
 	}
 
 	@Test
+	public void anEarlyCFixHeadsDueWestAndALateOneTakesTheRockLane()
+	{
+		CoachPaths paths = CoachPaths.load();
+		for (String to : new String[]{"B chamber", "B rock"})
+		{
+			// First half: up from the C vent, fixed from the chamber's west tile - due west (y = -2).
+			int[][] early = paths.route("C chamber", to, 27, -2, true);
+			assertEquals(java.util.Arrays.toString(early[0]), 27, early[0][0]);
+			for (int[] tile : early)
+			{
+				if (tile[0] >= 19 && tile[0] <= 26)
+				{
+					assertEquals(java.util.Arrays.toString(tile), -2, tile[1]);
+				}
+			}
+			// Second half: back over the rock lane built on the way there (y = +2 at x = 20).
+			int[][] late = paths.route("C chamber", to, 27, -2, false);
+			boolean rockLane = false;
+			for (int[] tile : late)
+			{
+				rockLane |= tile[0] == 20 && tile[1] == 2;
+			}
+			assertTrue(to, rockLane);
+		}
+		// From the C rock in the first half, to the chamber's west tile.
+		int[][] toChamber = paths.route("C rock", "C chamber", 29, 1, true);
+		assertEquals(27, toChamber[toChamber.length - 1][0]);
+		assertEquals(-2, toChamber[toChamber.length - 1][1]);
+	}
+
+	@Test
 	public void theCapsRouteGoesFromTheRockToTheChamber()
 	{
 		// Standing at the B rock: the route to the B chamber is the couple of tiles between them.
