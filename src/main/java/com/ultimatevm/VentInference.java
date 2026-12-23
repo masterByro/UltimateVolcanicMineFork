@@ -269,14 +269,12 @@ final class VentInference
 			}
 			return likelyCache = all;
 		}
-		Integer[] order = new Integer[count];
+		int[] order = mostLikelyFirst(weights, count);
 		double total = 0;
 		for (int i = 0; i < count; i++)
 		{
-			order[i] = i;
 			total += weights[i];
 		}
-		java.util.Arrays.sort(order, (x, y) -> Double.compare(weights[y], weights[x]));
 		int n = 0;
 		double covered = 0;
 		while (n < count && (n == 0 || covered < total * LIKELY_COVERAGE))
@@ -284,12 +282,40 @@ final class VentInference
 			covered += weights[order[n]];
 			n++;
 		}
-		int[] likely = new int[n];
-		for (int i = 0; i < n; i++)
+		return likelyCache = java.util.Arrays.copyOf(order, n);
+	}
+
+	/**
+	 * The indices 0..count-1 by weight, highest first, equal weights in index order (as a stable sort
+	 * would give). Sorted as primitives - no boxing - since this runs on the game thread whenever the
+	 * combinations change: each weight's rank among the distinct weights, then (rank, index) pairs.
+	 */
+	static int[] mostLikelyFirst(double[] weights, int count)
+	{
+		double[] distinct = java.util.Arrays.copyOf(weights, count);
+		java.util.Arrays.sort(distinct);
+		int kinds = 0;
+		for (int i = 0; i < count; i++)
 		{
-			likely[i] = order[i];
+			if (kinds == 0 || Double.compare(distinct[kinds - 1], distinct[i]) != 0)
+			{
+				distinct[kinds++] = distinct[i];
+			}
 		}
-		return likelyCache = likely;
+		long[] keys = new long[count];
+		for (int i = 0; i < count; i++)
+		{
+			// Rank 0 = the highest weight (the value is in the array, so the search finds it).
+			int ascending = java.util.Arrays.binarySearch(distinct, 0, kinds, weights[i]);
+			keys[i] = ((long) (kinds - 1 - ascending) << 32) | i;
+		}
+		java.util.Arrays.sort(keys);
+		int[] order = new int[count];
+		for (int i = 0; i < count; i++)
+		{
+			order[i] = (int) keys[i];
+		}
+		return order;
 	}
 
 	/** How many times it had to start again because nothing fitted. */

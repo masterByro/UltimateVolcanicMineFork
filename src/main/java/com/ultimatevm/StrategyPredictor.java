@@ -33,6 +33,58 @@ final class StrategyPredictor
 		this.time = time;
 	}
 
+	/** Snapshots of the no-fix stretch already simulated, by second (a few kept). */
+	private final java.util.TreeMap<Integer, Simulator.Snapshot> snapshots = new java.util.TreeMap<>();
+	private static final int MAX_SNAPSHOTS = 4;
+
+	/**
+	 * Each candidate's blow-up second (as {@link Simulator#blowUpTimes}). Until the first flip every
+	 * plan plays out the same, so that stretch comes from a snapshot shared by the calls on this
+	 * predictor (the coach tries many plans on one), and only the rest is simulated per call.
+	 */
+	private int[] blowUpTimes(int endTime, List<Simulator.FlipEvent> flips)
+	{
+		int firstFlip = Integer.MAX_VALUE;
+		if (flips != null)
+		{
+			for (Simulator.FlipEvent flip : flips)
+			{
+				firstFlip = Math.min(firstFlip, flip.time);
+			}
+		}
+		int until = (int) Math.min(firstFlip, (long) endTime + 1);
+		Simulator.Snapshot start = until > time ? snapshotAt(until) : null;
+		if (start == null)
+		{
+			return Simulator.blowUpTimes(candidates, chamberStatus, stability, time, endTime, flips);
+		}
+		return Simulator.blowUpTimesFrom(start, chamberStatus, endTime, flips);
+	}
+
+	/** The candidates with the events before {@code until} done (no flips), from the nearest snapshot. */
+	private synchronized Simulator.Snapshot snapshotAt(int until)
+	{
+		Simulator.Snapshot cached = snapshots.get(until);
+		if (cached != null)
+		{
+			return cached;
+		}
+		java.util.Map.Entry<Integer, Simulator.Snapshot> before = snapshots.floorEntry(until);
+		Simulator.Snapshot from = before != null ? before.getValue() : Simulator.snapshot(candidates, stability, time);
+		if (from.time >= until)
+		{
+			// The start is already past it (time clamped): nothing to share.
+			return null;
+		}
+		Simulator.Snapshot at = Simulator.advance(from, chamberStatus, until);
+		snapshots.put(until, at);
+		while (snapshots.size() > MAX_SNAPSHOTS)
+		{
+			snapshots.pollFirstEntry();
+		}
+		return at;
+	}
+
 	boolean isEmpty()
 	{
 		return candidates.isEmpty() || totalWeight <= 0;
@@ -50,7 +102,7 @@ final class StrategyPredictor
 		{
 			return 0;
 		}
-		int[] times = Simulator.blowUpTimes(candidates, chamberStatus, stability, time, endTime, flips);
+		int[] times = blowUpTimes(endTime, flips);
 		double dead = 0;
 		for (int i = 0; i < times.length; i++)
 		{
@@ -80,7 +132,7 @@ final class StrategyPredictor
 		{
 			return out;
 		}
-		int[] times = Simulator.blowUpTimes(candidates, chamberStatus, stability, time, endTime, flips);
+		int[] times = blowUpTimes(endTime, flips);
 		for (int i = 0; i < times.length; i++)
 		{
 			if (times[i] <= endTime)
@@ -120,7 +172,7 @@ final class StrategyPredictor
 		{
 			return null;
 		}
-		int[] times = Simulator.blowUpTimes(candidates, chamberStatus, stability, time, endTime, flips);
+		int[] times = blowUpTimes(endTime, flips);
 		int first = firstUpdateAtOrAfter(time);
 		for (int t = first; t <= endTime; t += 15)
 		{

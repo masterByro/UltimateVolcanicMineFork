@@ -841,11 +841,11 @@ public final class Simulator
 		{
 			return true;
 		}
-		// Only seconds with a flip, a move or an update can change anything; stability is only
-		// checked again after an update (or from 5:00, where the safe level rises).
-		for (int t = startTime; t <= maxTime; t++)
+		// Only seconds with a move or an update can change anything (a flip in between just sets the
+		// chamber for the next one); stability is only checked again after an update.
+		for (int t = nextEventTime(startTime); t <= maxTime; t = nextEventTime(t + 1))
 		{
-			while (next < flips.times.length && flips.times[next] == t)
+			while (next < flips.times.length && flips.times[next] <= t)
 			{
 				chamber ^= flips.bits[next++];
 			}
@@ -908,6 +908,109 @@ public final class Simulator
 	}
 
 	/**
+	 * Every candidate's state with the events before one second done (no earthquakes, no flips): its
+	 * vents and stability, or the second it blew up. The coach's plans all play out the same until
+	 * their first fix, so that stretch is simulated once and each plan carries on from here.
+	 */
+	static final class Snapshot
+	{
+		/** The first second whose events are still to come. */
+		final int time;
+		final int[] a, b, c, s;
+		/** The second stability hit 0, or {@link #NEVER}. */
+		final int[] dead;
+
+		private Snapshot(int time, int n)
+		{
+			this.time = time;
+			a = new int[n];
+			b = new int[n];
+			c = new int[n];
+			s = new int[n];
+			dead = new int[n];
+		}
+	}
+
+	/** The candidates at the start (nothing simulated yet), as {@link #blowUpTimes} starts them. */
+	static Snapshot snapshot(List<int[]> candidates, int stability, int time)
+	{
+		int startTime = clamp(time, 0, EXTENDED_MAX_TIME);
+		int s0 = clamp(stability, MIN_STABILITY, MAX_STABILITY);
+		boolean deadAtStart = s0 <= 0 && !isStabilityUpdateTime(startTime);
+		Snapshot out = new Snapshot(startTime, candidates.size());
+		for (int i = 0; i < out.dead.length; i++)
+		{
+			int[] v = candidates.get(i);
+			out.a[i] = v[0];
+			out.b[i] = v[1];
+			out.c[i] = v[2];
+			out.s[i] = s0;
+			out.dead[i] = deadAtStart ? startTime : NEVER;
+		}
+		return out;
+	}
+
+	/** The snapshot moved on to {@code until} (the events before it done), with no flips. */
+	static Snapshot advance(Snapshot from, int chamber, int until)
+	{
+		Snapshot out = new Snapshot(Math.max(from.time, until), from.dead.length);
+		for (int i = 0; i < out.dead.length; i++)
+		{
+			int a = from.a[i], b = from.b[i], c = from.c[i], s = from.s[i];
+			int dead = from.dead[i];
+			if (dead == NEVER)
+			{
+				for (int t = nextEventTime(from.time); t < until; t = nextEventTime(t + 1))
+				{
+					if (t > 0 && t % 6 == 0 && t != FIVE_MINUTE_MARK_TIME)
+					{
+						boolean aFrozen = a >= 41 && a <= 59;
+						boolean bFrozen = b >= 41 && b <= 59;
+						int cMovement = (c >= 41 && c <= 59 ? 1 : 2) - (bFrozen ? 1 : 0) - (aFrozen ? 1 : 0);
+						int bMovement = (bFrozen ? 1 : 2) - (aFrozen ? 1 : 0);
+						a = VentRules.clampVent(a + (aFrozen ? 1 : 2) * ((chamber & 1) != 0 ? 1 : -1));
+						b = VentRules.clampVent(b + Math.max(0, bMovement) * ((chamber & 2) != 0 ? 1 : -1));
+						c = VentRules.clampVent(c + Math.max(0, cMovement) * ((chamber & 4) != 0 ? 1 : -1));
+					}
+					if (t > 0 && t % 15 == 0)
+					{
+						s = clamp(s + VentRules.stabilityChange(a, b, c), MIN_STABILITY, MAX_STABILITY);
+						if (s <= 0)
+						{
+							dead = t;
+							break;
+						}
+					}
+				}
+			}
+			out.a[i] = a;
+			out.b[i] = b;
+			out.c[i] = c;
+			out.s[i] = s;
+			out.dead[i] = dead;
+		}
+		return out;
+	}
+
+	/**
+	 * As {@link #blowUpTimes}, carrying on from a snapshot: every flip must be at or after its time
+	 * (none of them has happened yet).
+	 */
+	static int[] blowUpTimesFrom(Snapshot from, int chamberStatus, int endTime, List<FlipEvent> flipEvents)
+	{
+		List<FlipEvent> sortedEvents = new ArrayList<>(flipEvents == null ? Collections.emptyList() : flipEvents);
+		sortedEvents.sort((left, right) -> Integer.compare(left.time, right.time));
+		FlipTimes flips = new FlipTimes(sortedEvents);
+		int[] out = new int[from.dead.length];
+		for (int i = 0; i < out.length; i++)
+		{
+			out[i] = from.dead[i] != NEVER ? from.dead[i]
+				: run(from.a[i], from.b[i], from.c[i], chamberStatus, from.s[i], from.time, endTime, flips, 0, false);
+		}
+		return out;
+	}
+
+	/**
 	 * For each candidate, its stability at endTime (no earthquakes, with these flips), or -1 if it
 	 * blows up first. The duo coach prices the stability the mine reaches 5:00 with.
 	 */
@@ -942,9 +1045,17 @@ public final class Simulator
 		{
 			chamber ^= flips.bits[next++];
 		}
-		for (int t = startTime; t <= endTime; t++)
+		return run(a, b, c, chamber, s, startTime, endTime, flips, next, finalStability);
+	}
+
+	/** The events from startTime to endTime, with flips[next..] still to land. */
+	private static int run(int a, int b, int c, int chamber, int s, int startTime, int endTime, FlipTimes flips, int next,
+		boolean finalStability)
+	{
+		// Only the move and update seconds: a flip in between lands before the next one.
+		for (int t = nextEventTime(startTime); t <= endTime; t = nextEventTime(t + 1))
 		{
-			while (next < flips.times.length && flips.times[next] == t)
+			while (next < flips.times.length && flips.times[next] <= t)
 			{
 				chamber ^= flips.bits[next++];
 			}
@@ -968,6 +1079,14 @@ public final class Simulator
 			}
 		}
 		return finalStability ? s : NEVER;
+	}
+
+	/** The first second at or after t with a vent move (every 6 s) or a stability update (every 15 s). */
+	static int nextEventTime(int t)
+	{
+		int six = (t + 5) / 6 * 6;
+		int fifteen = (t + 14) / 15 * 15;
+		return Math.min(six, fifteen);
 	}
 
 	private static int clamp(int value, int min, int max)
