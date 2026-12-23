@@ -360,6 +360,21 @@ final class HalfTwoPlanner
 		return now < leaveTime(predictor, exitSeconds(B5_TO_ROCK + ROCK_TAKE + ROCK_TO_B_CHAMBER + B_CHAMBER_TO_E_STAIR));
 	}
 
+	/**
+	 * As {@link #capAfterB5(StrategyPredictor, double, int)}, timing the first cap as it will really be
+	 * made: an unblock if B is blocked (3.44 ticks, no rock needed), a block otherwise (taking the B
+	 * rock on the way unless one is in hand).
+	 */
+	static boolean capAfterB5(StrategyPredictor predictor, double now, int capsMade, boolean blocked, boolean rockInHand)
+	{
+		double walk = B5_TO_ROCK + (blocked || rockInHand ? 0 : ROCK_TAKE) + ROCK_TO_B_CHAMBER;
+		if (now + (walk + (blocked ? UNBLOCK : BLOCK)) * TICK > CAP_CUTOFF + 1e-9 || capsMade >= MAX_CAPS)
+		{
+			return false;
+		}
+		return capAfterB5(predictor, now, capsMade);
+	}
+
 	/** At the B chamber at the end: whether one more cap fits (paid caps, 9:30, the predictor). */
 	static boolean anotherEndCap(StrategyPredictor predictor, double now, int capsMade, boolean blocked, boolean rockInHand,
 		boolean rockAtPile)

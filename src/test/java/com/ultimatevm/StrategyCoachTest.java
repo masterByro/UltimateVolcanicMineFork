@@ -427,6 +427,46 @@ public class StrategyCoachTest
 	}
 
 	@Test
+	public void noRockIsTakenForCapsThatCantBeMadeBeforeTheCutOff()
+	{
+		// B5 breaks at 9:12 (0:48 left) with B blocked, a rock in hand and 2 caps: the first cap (an
+		// unblock) can't be made by 0:30 after the walk, so straight out - no rock, no cap.
+		Game g = new Game(new int[]{50, 50, 50});
+		g.stability = 100;
+		g.now = 250;
+		for (int b = 1; b <= 4; b++)
+		{
+			g.coach.onBoulderBroken(b, g.observation());
+			g.tick();
+		}
+		g.chamber = 7;
+		g.rocks = 1;
+		g.caps = 2;
+		g.now = 552;
+		g.boulder = 5;
+		assertEquals(CoachAction.LEAVE, g.breakBoulder(5).action);
+
+		// B5 breaks earlier with B open and no rock: one cap fits, so the rock is taken...
+		g = new Game(new int[]{50, 50, 50});
+		g.stability = 100;
+		g.now = 250;
+		for (int b = 1; b <= 4; b++)
+		{
+			g.coach.onBoulderBroken(b, g.observation());
+			g.tick();
+		}
+		g.chamber = 0;
+		g.rocks = 0;
+		g.caps = 2;
+		g.now = 540;
+		g.boulder = 5;
+		assertEquals(CoachAction.TAKE_ROCK, g.breakBoulder(5).action);
+		// ...but held up past the point where a cap could still be made, the rock step drops out.
+		g.now = 570;
+		assertEquals(CoachAction.LEAVE, g.tick().action);
+	}
+
+	@Test
 	public void stepsNameThePlacesTheirRoutesGoBetween()
 	{
 		assertEquals("B3", StrategyCoach.placeForText("Mine boulder 3", 200));

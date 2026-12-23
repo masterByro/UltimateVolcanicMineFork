@@ -978,6 +978,37 @@ final class StrategyCoach implements Coach
 	}
 
 	/**
+	 * After B5: whether the caps that still fit before 0:30 (at the B chamber from {@code arrive}, the
+	 * blocks and unblocks taking turns) need more blocks than the rocks in hand - a rock for a cap
+	 * that can't be made in time is no use.
+	 */
+	static boolean endCapsInTimeNeedARock(Observation o, double arrive)
+	{
+		boolean blocked = (o.chamberStatus & 2) != 0;
+		double t = arrive;
+		int blocks = 0;
+		for (int cap = o.capsMade; cap < HalfTwoPlanner.MAX_CAPS; cap++)
+		{
+			double ticks = blocked ? HalfTwoPlanner.UNBLOCK : HalfTwoPlanner.BLOCK;
+			if (t + ticks * HalfTwoPlanner.TICK > HalfTwoPlanner.CAP_CUTOFF + 1e-9)
+			{
+				break;
+			}
+			t += ticks * HalfTwoPlanner.TICK;
+			if (!blocked)
+			{
+				blocks++;
+			}
+			blocked = !blocked;
+		}
+		return blocks > o.rocksInHand;
+	}
+
+	/** Ticks from B5 to the B chamber by way of the B rock (taking it). */
+	private static final double B5_TO_CHAMBER_WITH_ROCK = HalfTwoPlanner.B5_TO_ROCK + HalfTwoPlanner.ROCK_TAKE
+		+ HalfTwoPlanner.ROCK_TO_B_CHAMBER;
+
+	/**
 	 * Whether to carry a B rock from after B4 to the end caps: the caps still to make need more blocks
 	 * than the rocks in hand plus the one the pile will have after B5. (With fewer, the rock is taken
 	 * from the pile when the caps come: the same cost, and nothing is carried for nothing.)
@@ -1015,11 +1046,11 @@ final class StrategyCoach implements Coach
 		previewKey = key;
 		double finish = o.now + Math.max(0, o.boulderSecondsRemaining >= 0 ? o.boulderSecondsRemaining : HalfTwoPlanner.B5_SECONDS);
 		StrategyPredictor p = predictorFor(o);
-		if (p == null || !HalfTwoPlanner.capAfterB5(p, finish, o.capsMade))
+		if (p == null || !HalfTwoPlanner.capAfterB5(p, finish, o.capsMade, (o.chamberStatus & 2) != 0, o.rocksInHand > 0))
 		{
 			preview = "Leave by the East stairs";
 		}
-		else if (o.rockAvailable[1] && endCapsNeedARock(o))
+		else if (o.rockAvailable[1] && endCapsInTimeNeedARock(o, finish + B5_TO_CHAMBER_WITH_ROCK * HalfTwoPlanner.TICK))
 		{
 			preview = "Take the B rock";
 		}
@@ -1038,13 +1069,15 @@ final class StrategyCoach implements Coach
 	{
 		tasks.clear();
 		StrategyPredictor p = predictorFor(o);
-		boolean endCaps = HalfTwoPlanner.capAfterB5(p, o.now, o.capsMade);
+		boolean endCaps = HalfTwoPlanner.capAfterB5(p, o.now, o.capsMade, (o.chamberStatus & 2) != 0, o.rocksInHand > 0);
 		if (endCaps)
 		{
-			if (o.rockAvailable[1] && endCapsNeedARock(o))
+			if (o.rockAvailable[1] && endCapsInTimeNeedARock(o, o.now + B5_TO_CHAMBER_WITH_ROCK * HalfTwoPlanner.TICK))
 			{
 				RockTask rock = new RockTask(1, "for the caps");
-				rock.stillNeeded = StrategyCoach::endCapsNeedARock;
+				// Dropped once no cap that still fits by 0:30 needs it (at the rock now, at best).
+				rock.stillNeeded = obs -> endCapsInTimeNeedARock(obs,
+					obs.now + (HalfTwoPlanner.ROCK_TAKE + HalfTwoPlanner.ROCK_TO_B_CHAMBER) * HalfTwoPlanner.TICK);
 				rock.exitSeconds = HalfTwoPlanner.EXIT_FAR;
 				tasks.add(rock);
 			}
