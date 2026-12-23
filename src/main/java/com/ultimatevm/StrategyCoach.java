@@ -774,6 +774,10 @@ final class StrategyCoach implements Coach
 			}
 			for (HalfOnePlanner.Step step : decision.plan.steps)
 			{
+				if (skipsCheck(decision.plan, step))
+				{
+					continue;
+				}
 				if (step.action == CoachAction.CHECK_VENT)
 				{
 					// Fix routes that walk past the vent check it on the way (50 points for a tick).
@@ -787,6 +791,18 @@ final class StrategyCoach implements Coach
 				}
 			}
 		}
+	}
+
+	/**
+	 * The A vent check on a fix-A-after-B1 route is left out unless the B vent was checked as B1
+	 * broke: from B1 itself the A vent is off the way (18 ticks for 50 points), so it's straight to
+	 * the A rock (simulator, 729-game grid twice: +19 and +23 XP/hr against checking A, and better
+	 * than checking B and A on the way). From the B vent it stays on the way.
+	 */
+	private boolean skipsCheck(HalfOnePlanner.Plan plan, HalfOnePlanner.Step step)
+	{
+		return step.action == CoachAction.CHECK_VENT && step.vent == 0 && !bCheckedHalf1
+			&& (plan == HalfOnePlanner.Plan.FIX_A_AFTER_B1 || plan == HalfOnePlanner.Plan.FIX_AB_AFTER_B1);
 	}
 
 	private void afterB4(Observation o)
@@ -1276,7 +1292,7 @@ final class StrategyCoach implements Coach
 				{
 					// The plan so far (decided again as the boulder breaks).
 					HalfOnePlanner.Step first = plan.plan.steps[0];
-					return plan.plan.label + (first.action == CoachAction.CHECK_VENT
+					return plan.plan.label + (first.action == CoachAction.CHECK_VENT && !skipsCheck(plan.plan, first)
 						? " (check the " + VENT[first.vent] + " vent on the way)" : "");
 				}
 				if (bouldersBroken == 0)
@@ -1297,7 +1313,7 @@ final class StrategyCoach implements Coach
 					if (plan != null && plan.plan.window == window && plan.plan.steps.length > 0)
 					{
 						HalfOnePlanner.Step first = plan.plan.steps[0];
-						return plan.plan.label + (first.action == CoachAction.CHECK_VENT
+						return plan.plan.label + (first.action == CoachAction.CHECK_VENT && !skipsCheck(plan.plan, first)
 							? " (check the " + VENT[first.vent] + " vent on the way)" : "");
 					}
 					return UNKNOWN_NEXT;
