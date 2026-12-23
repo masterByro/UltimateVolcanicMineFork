@@ -1350,6 +1350,38 @@ final class StrategyCoach implements Coach
 	}
 
 	/**
+	 * Half 1 with nothing queued and no decision due: teleport if the mine could blow up by the next
+	 * stability update more often than a teleport's risk allows (a fix that landed too late, or one
+	 * that wasn't enough). The teleport is called off as usual if the chance falls again.
+	 */
+	private void checkImminentBlowUp(Observation o)
+	{
+		if (teleport || leaving || mineScaled)
+		{
+			return;
+		}
+		StrategyPredictor p = predictorFor(o);
+		if (p == null || p.isEmpty())
+		{
+			return;
+		}
+		int next = StrategyPredictor.firstUpdateAtOrAfter(p.time);
+		double now = o.now;
+		later(() -> p.deathRate(next), rate ->
+		{
+			if (rate > HalfOnePlanner.TELEPORT_RISK && !teleport && !leaving && !mineScaled && tasks.isEmpty()
+				&& bouldersBroken < 3)
+			{
+				teleport = true;
+				plan = null;
+				teleportCheckedChamber = -1;
+				teleportCheckedVents = null;
+				note(now, "Teleport: the mine could blow up at the next update (" + percent(rate) + ")");
+			}
+		});
+	}
+
+	/**
 	 * A teleport stands only while the mine is still likely to blow up before 5:00. It's checked
 	 * again whenever stability updates, a chamber flips or a vent is seen (a fix, a check, a
 	 * teammate's fix or an earthquake can make the mine safe), and called off at 5:00.
@@ -1511,7 +1543,20 @@ final class StrategyCoach implements Coach
 				decideHalfOne(o, HalfOnePlanner.Checkpoint.AT_B3, -1, false);
 			}
 		}
-		if (!o.stabilityUpdate || !tasks.isEmpty() || !o.atBoulder)
+		if (!o.stabilityUpdate || !tasks.isEmpty())
+		{
+			return;
+		}
+		boolean decides = o.atBoulder && (b == 1 && bouldersBroken == 0 && arrived[1] && !detourDone[1]
+			|| b == 2 && bouldersBroken == 1 && arrived[2] && !detourDone[2] && o.now < RESET_TIME
+			|| b == 3 && bouldersBroken == 2 && arrived[3] && o.now < RESET_TIME);
+		if (!decides && bouldersBroken < 3 && o.now < RESET_TIME)
+		{
+			// No decision due at this update (a fix already made, or still walking): still teleport
+			// if the mine is about to blow up.
+			checkImminentBlowUp(o);
+		}
+		if (!o.atBoulder)
 		{
 			return;
 		}

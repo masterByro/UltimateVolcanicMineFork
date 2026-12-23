@@ -686,6 +686,37 @@ public class StrategyCoachTest
 	}
 
 	@Test
+	public void withNoDecisionDueAnImminentBlowUpStillTeleports()
+	{
+		for (int stability : new int[]{3, 90})
+		{
+			Game g = new Game(new int[]{50, 50, 50});
+			g.stability = 60;
+			g.now = 60;
+			g.coach.onBoulderBroken(1, g.observation());
+			g.tick();
+			// Walking to B2 with nothing queued: the vents turn out bad and stability is low.
+			g.boulder = 2;
+			g.atBoulder = false;
+			g.candidates = new ArrayList<>(Collections.singletonList(new int[]{0, 0, 0}));
+			g.weights = new double[]{1};
+			g.stability = stability;
+			g.now = 75;
+			g.update = true;
+			StrategyCoach.Instruction i = g.tick();
+			if (stability == 3)
+			{
+				assertEquals(CoachAction.TELEPORT, i.action);
+			}
+			else
+			{
+				// Plenty of stability: the next update can't blow it up.
+				assertTrue(i.text, i.action != CoachAction.TELEPORT);
+			}
+		}
+	}
+
+	@Test
 	public void anEarlyWalkOutFromB5IsCountedDown()
 	{
 		// Late in the game B5 can't break before you must be out; earlier it can.
