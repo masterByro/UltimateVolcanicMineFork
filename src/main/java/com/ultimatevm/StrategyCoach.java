@@ -99,6 +99,8 @@ final class StrategyCoach implements Coach
 		final boolean urgent;
 		/** In the lobby before the game starts (shown orange: not yet). */
 		boolean beforeStart;
+		/** Seconds until you must leave B5 unfinished (shown counting down in place of the next step); -1 = none. */
+		int leaveInSeconds = -1;
 
 		Instruction(CoachAction action, MineLayout.Spot spot, String text, String detail, boolean urgent)
 		{
@@ -124,6 +126,7 @@ final class StrategyCoach implements Coach
 			}
 			Instruction west = new Instruction(action, MineLayout.Spot.STAIRS_WEST, text.replace("East", "West"), detail, urgent);
 			west.next = next;
+			west.leaveInSeconds = leaveInSeconds;
 			west.from = from;
 			west.place = "W stair";
 			west.nextPlace = nextPlace;
@@ -1065,6 +1068,7 @@ final class StrategyCoach implements Coach
 			}
 			lastRocks = o.rocksInHand;
 			current.next = nextStep(o, current);
+			current.leaveInSeconds = leaveCountdown(o, current);
 			current.place = placeOf(current, o.now);
 			current.from = lastPlace;
 			current.nextPlace = current.next == null ? null : placeForText(current.next, o.now);
@@ -1685,6 +1689,26 @@ final class StrategyCoach implements Coach
 			return null;
 		}
 		return "plan: " + plan.plan.label;
+	}
+
+	/**
+	 * While mining B5 with a walk-out due before it breaks, the whole seconds left to that walk-out,
+	 * so you're ready to go on time (staying a few seconds too long loses the game); -1 otherwise,
+	 * including when B5 breaks in time.
+	 */
+	private int leaveCountdown(Observation o, Instruction shown)
+	{
+		if (leaving || shown.action != CoachAction.MINE_BOULDER || bouldersBroken != 4 || o.now < RESET_TIME
+			|| leaveAt == Double.MAX_VALUE)
+		{
+			return -1;
+		}
+		double finish = o.now + Math.max(0, o.boulderSecondsRemaining >= 0 ? o.boulderSecondsRemaining : HalfTwoPlanner.B5_SECONDS);
+		if (leaveAt >= finish)
+		{
+			return -1;
+		}
+		return (int) Math.max(0, Math.ceil(leaveAt - o.now));
 	}
 
 	private static Instruction mine(int boulder, String detail)

@@ -686,6 +686,71 @@ public class StrategyCoachTest
 	}
 
 	@Test
+	public void anEarlyWalkOutFromB5IsCountedDown()
+	{
+		// Late in the game B5 can't break before you must be out; earlier it can.
+		for (boolean late : new boolean[]{true, false})
+		{
+			Game g = new Game(new int[]{50, 50, 50});
+			g.stability = 100;
+			g.now = 250;
+			for (int b = 1; b <= 3; b++)
+			{
+				g.coach.onBoulderBroken(b, g.observation());
+				g.tick();
+			}
+			// B4 broken in half 2 with the caps done: nothing to fetch, just B5.
+			g.caps = 6;
+			g.rocks = 1;
+			g.now = 410;
+			g.coach.onBoulderBroken(4, g.observation());
+			g.boulder = 5;
+			g.atBoulder = true;
+			g.boulderSeconds = 100;
+			g.candidates = new ArrayList<>(Collections.singletonList(new int[]{50, 50, 50}));
+			g.weights = new double[]{1};
+			g.stability = 60;
+			int start = late ? 520 : 420;
+			int last = Integer.MAX_VALUE;
+			boolean counted = false;
+			StrategyCoach.Instruction i = null;
+			for (g.now = start; g.now < start + 99; g.now += 1, g.boulderSeconds -= 1)
+			{
+				i = g.tick();
+				if (i.action == CoachAction.LEAVE)
+				{
+					break;
+				}
+				if (i.action != CoachAction.MINE_BOULDER)
+				{
+					// A fix first: only mining B5 counts down.
+					assertEquals(-1, i.leaveInSeconds);
+					continue;
+				}
+				if (i.leaveInSeconds >= 0)
+				{
+					// Counting down a second at a time, the walk-out when it reaches 0.
+					assertTrue(i.leaveInSeconds + " after " + last, i.leaveInSeconds < last);
+					last = i.leaveInSeconds;
+					counted = true;
+				}
+			}
+			if (late)
+			{
+				assertTrue("counted down", counted);
+				assertEquals(CoachAction.LEAVE, i.action);
+				assertTrue("left at " + last, last <= 1);
+				assertEquals(-1, i.leaveInSeconds);
+			}
+			else
+			{
+				// B5 breaks in time: no countdown.
+				assertFalse(counted);
+			}
+		}
+	}
+
+	@Test
 	public void aSkippedBCheckLeavesNoStaleFixBehind()
 	{
 		// B1 breaks in a risky game: the coach queues the B check (and the fix decision after it).

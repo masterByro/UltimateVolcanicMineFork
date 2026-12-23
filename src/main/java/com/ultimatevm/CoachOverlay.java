@@ -79,6 +79,11 @@ public class CoachOverlay extends Overlay
 		// Under the step: what comes after it, so you know where to head the moment it's done.
 		// Nothing when the next step isn't worked out yet.
 		String sub = shown.next == null || StrategyCoach.UNKNOWN_NEXT.equals(shown.next) ? null : "Next: " + shown.next;
+		if (shown.leaveInSeconds >= 0)
+		{
+			// B5 won't break in time: count down to the walk-out instead.
+			sub = String.format("Leave in %d:%02d (B5 won't finish)", shown.leaveInSeconds / 60, shown.leaveInSeconds % 60);
+		}
 		int width = textMetrics.stringWidth(shown.text);
 		if (sub != null)
 		{
