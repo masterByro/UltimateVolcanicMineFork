@@ -165,15 +165,16 @@ public class StrategyCoachTest
 	}
 
 	@Test
-	public void aVentThePredictorKnowsIsNotCheckedOnADetour()
+	public void aVentThePredictorKnowsIsStillCheckedOnTheWayToB5()
 	{
 		Game g = new Game(new int[]{50, 50, 50});
-		// Only B is in doubt after the reset: C is known without checking it.
+		// Only B is in doubt after the reset: C is known without checking it, but its check is still
+		// worth 50 points on the way to B5.
 		StrategyCoach.Instruction i = calmGameToB4Broken(g, new int[]{50, 50, 50}, new int[]{50, 52, 50});
 		assertEquals(CoachAction.TAKE_ROCK, i.action);
-		assertEquals("Check the B vent", i.next);
+		assertEquals("Check the C vent", i.next);
 		i = g.obey(i);
-		assertEquals(MineLayout.Spot.VENT_B_NORTH, i.spot);
+		assertEquals(MineLayout.Spot.VENT_C_NORTH, i.spot);
 	}
 
 	@Test

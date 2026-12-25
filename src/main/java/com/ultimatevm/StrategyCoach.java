@@ -243,8 +243,9 @@ final class StrategyCoach implements Coach
 			{
 				return true;
 			}
-			// A detour to a vent the predictor has already pinned down tells you nothing new.
-			return !onTheWay && knownByPrediction(o);
+			// A detour to a vent the predictor has already pinned down tells you nothing new. Checks on
+			// a fix route or on the way to B5 are still made: they're worth 50 points each.
+			return !onTheWay && !beforeB5 && knownByPrediction(o);
 		}
 
 		private boolean knownByPrediction(Observation o)
@@ -899,10 +900,11 @@ final class StrategyCoach implements Coach
 			}
 			else
 			{
-				// A vent already known (checked, or pinned down by the predictor) is skipped; with
-				// both known the B-vent decision comes straight away, so the next step isn't known yet.
-				boolean cKnown = o.rawVents[2] != VentRules.UNKNOWN || p.isKnown(2);
-				boolean bKnown = o.rawVents[1] != VentRules.UNKNOWN || p.isKnown(1);
+				// A vent already checked is skipped (one the predictor has pinned down is still checked,
+				// for the points); with both checked the B-vent decision comes straight away, so the
+				// next step isn't known yet.
+				boolean cKnown = o.rawVents[2] != VentRules.UNKNOWN;
+				boolean bKnown = o.rawVents[1] != VentRules.UNKNOWN;
 				switch (HalfTwoPlanner.ventChecksBeforeB5(p, o.now, b4Done, false))
 				{
 					case NONE:
