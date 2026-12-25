@@ -466,6 +466,49 @@ public class StrategyCoachTest
 	}
 
 	@Test
+	public void fixingCAfterB1WithBUncheckedChecksBOnTheWay()
+	{
+		int found = 0;
+		for (int k = 0; k < 4000 && found < 3; k++)
+		{
+			int a = 30 + (k * 11) % 41;
+			int b = 30 + (k * 7) % 41;
+			int c = k % 101;
+			for (int stability = 40; stability <= 100 && found < 3; stability += 20)
+			{
+				Game g = new Game(new int[]{U, U, U});
+				g.candidates = new ArrayList<>(Collections.singletonList(new int[]{a, b, c}));
+				g.weights = new double[]{1};
+				g.stability = stability;
+				g.now = 20;
+				g.boulder = 1;
+				g.atBoulder = true;
+				g.tick();
+				g.now = 83;
+				StrategyCoach.Instruction i = g.breakBoulder(1);
+				for (int guard = 0; i.action == CoachAction.WAIT && guard < 5; guard++)
+				{
+					i = g.tick();
+				}
+				// The first step after B1 on a fix-C route (not a B check made as B1 breaks).
+				if (i.detail == null || !i.detail.startsWith("Fix C"))
+				{
+					continue;
+				}
+				found++;
+				// B wasn't checked: the B vent first, then the C vent.
+				assertEquals(i.text, CoachAction.CHECK_VENT, i.action);
+				assertEquals(MineLayout.Spot.VENT_B_SOUTH, i.spot);
+				g.raw[1] = b;
+				i = g.tick();
+				assertEquals(i.text, CoachAction.CHECK_VENT, i.action);
+				assertEquals(MineLayout.Spot.VENT_C_SOUTH, i.spot);
+			}
+		}
+		assertTrue("a game that fixes C after B1", found > 0);
+	}
+
+	@Test
 	public void noRockIsTakenForCapsThatCantBeMadeBeforeTheCutOff()
 	{
 		// B5 breaks at 9:12 (0:48 left) with B blocked, a rock in hand and 2 caps: the first cap (an

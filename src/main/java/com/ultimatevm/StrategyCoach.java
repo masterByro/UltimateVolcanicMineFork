@@ -772,6 +772,12 @@ final class StrategyCoach implements Coach
 			{
 				detourDone[2] = true;
 			}
+			if (addsBCheck(decision.plan))
+			{
+				CheckTask check = new CheckTask(1, decision.plan.label);
+				check.onTheWay = true;
+				tasks.add(check);
+			}
 			for (HalfOnePlanner.Step step : decision.plan.steps)
 			{
 				if (skipsCheck(decision.plan, step))
@@ -803,6 +809,28 @@ final class StrategyCoach implements Coach
 	{
 		return step.action == CoachAction.CHECK_VENT && step.vent == 0 && !bCheckedHalf1
 			&& (plan == HalfOnePlanner.Plan.FIX_A_AFTER_B1 || plan == HalfOnePlanner.Plan.FIX_AB_AFTER_B1);
+	}
+
+	/**
+	 * A fix-C-after-B1 route starts with the B vent when B wasn't checked as B1 broke: B1 -> B vent
+	 * -> C vent is a tick longer than B1 -> C vent (map model), for 50 points. The simulator's own C
+	 * routes always come after a B check, so this matches them.
+	 */
+	private boolean addsBCheck(HalfOnePlanner.Plan plan)
+	{
+		return !bCheckedHalf1 && (plan == HalfOnePlanner.Plan.FIX_C_AFTER_B1 || plan == HalfOnePlanner.Plan.FIX_BC_AFTER_B1);
+	}
+
+	/** " (check the X vent on the way)" for a plan's first steps, or "". */
+	private String checksOnTheWay(HalfOnePlanner.Plan plan)
+	{
+		HalfOnePlanner.Step first = plan.steps[0];
+		boolean firstCheck = first.action == CoachAction.CHECK_VENT && !skipsCheck(plan, first);
+		if (addsBCheck(plan))
+		{
+			return firstCheck ? " (check the B and " + VENT[first.vent] + " vents on the way)" : " (check the B vent on the way)";
+		}
+		return firstCheck ? " (check the " + VENT[first.vent] + " vent on the way)" : "";
 	}
 
 	private void afterB4(Observation o)
@@ -1291,9 +1319,7 @@ final class StrategyCoach implements Coach
 				if (bouldersBroken == 1 && plan != null && plan.plan.window == window && plan.plan.steps.length > 0)
 				{
 					// The plan so far (decided again as the boulder breaks).
-					HalfOnePlanner.Step first = plan.plan.steps[0];
-					return plan.plan.label + (first.action == CoachAction.CHECK_VENT && !skipsCheck(plan.plan, first)
-						? " (check the " + VENT[first.vent] + " vent on the way)" : "");
+					return plan.plan.label + checksOnTheWay(plan.plan);
 				}
 				if (bouldersBroken == 0)
 				{
@@ -1312,9 +1338,7 @@ final class StrategyCoach implements Coach
 					}
 					if (plan != null && plan.plan.window == window && plan.plan.steps.length > 0)
 					{
-						HalfOnePlanner.Step first = plan.plan.steps[0];
-						return plan.plan.label + (first.action == CoachAction.CHECK_VENT && !skipsCheck(plan.plan, first)
-							? " (check the " + VENT[first.vent] + " vent on the way)" : "");
+						return plan.plan.label + checksOnTheWay(plan.plan);
 					}
 					return UNKNOWN_NEXT;
 				}
